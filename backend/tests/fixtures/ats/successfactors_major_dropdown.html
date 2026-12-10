@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Software Engineer - Acme (SAP SuccessFactors)</title>
+  </head>
+  <body>
+    <main>
+      <h1>Software Engineer</h1>
+      <p>Acme Labs &middot; Bengaluru, India</p>
+      <form id="successfactors-application" action="/career?company=acme" method="post">
+        <input type="hidden" id="sf-requisition" name="requisitionId" value="R-10042" />
+
+        <label for="first_name">First Name</label>
+        <input id="first_name" name="firstName" type="text" required />
+
+        <label for="last_name">Last Name</label>
+        <input id="last_name" name="lastName" type="text" required />
+
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required />
+
+        <label for="phone">Phone</label>
+        <input id="phone" name="phone" type="tel" />
+
+        <label for="country">Country</label>
+        <select id="country" name="country">
+          <option value="">Select country</option>
+          <option value="in">India</option>
+          <option value="us">United States</option>
+          <option value="gb">United Kingdom</option>
+          <option value="de">Germany</option>
+          <option value="sg">Singapore</option>
+        </select>
+
+        <label for="degree">Degree</label>
+        <select id="degree" name="degree">
+          <option value="">Select degree</option>
+          <option value="btech">B.Tech / B.E.</option>
+          <option value="mtech">M.Tech / M.E.</option>
+          <option value="msc">M.Sc.</option>
+          <option value="phd">Ph.D.</option>
+        </select>
+
+        <label for="major">Major / Field of Study</label>
+        <select id="major" name="major" required>
+          <option value="">Select a major</option>
+          <option value="ai-ds">Artificial Intelligence and Data Science</option>
+          <option value="cse">Computer Science and Engineering</option>
+          <option value="cs">Computer Science</option>
+          <option value="ds">Data Science</option>
+          <option value="it">Information Technology</option>
+          <option value="ece">Electronics and Communication Engineering</option>
+          <option value="eee">Electrical and Electronics Engineering</option>
+          <option value="mech">Mechanical Engineering</option>
+          <option value="civil">Civil Engineering</option>
+          <option value="chem">Chemical Engineering</option>
+          <option value="aero">Aerospace Engineering</option>
+          <option value="biomed">Biomedical Engineering</option>
+          <option value="biotech">Biotechnology</option>
+          <option value="env">Environmental Engineering</option>
+          <option value="industrial">Industrial Engineering</option>
+          <option value="instrumentation">Instrumentation Engineering</option>
+          <option value="mining">Mining Engineering</option>
+          <option value="petroleum">Petroleum Engineering</option>
+          <option value="production">Production Engineering</option>
+          <option value="robotics">Robotics and Automation</option>
+          <option value="mechatronics">Mechatronics</option>
+          <option value="automotive">Automotive Engineering</option>
+          <option value="marine">Marine Engineering</option>
+          <option value="metallurgical">Metallurgical Engineering</option>
+          <option value="nuclear">Nuclear Engineering</option>
+          <option value="ocean">Ocean Engineering</option>
+          <option value="textile">Textile Engineering</option>
+          <option value="agricultural">Agricultural Engineering</option>
+          <option value="food">Food Technology</option>
+          <option value="pharmacy">Pharmacy</option>
+          <option value="architecture">Architecture</option>
+          <option value="math-computing">Mathematics and Computing</option>
+          <option value="applied-math">Applied Mathematics</option>
+          <option value="statistics">Statistics</option>
+          <option value="physics">Physics</option>
+          <option value="chemistry">Chemistry</option>
+          <option value="biology">Biology</option>
+          <option value="economics">Economics</option>
+          <option value="finance">Finance</option>
+          <option value="accounting">Accounting</option>
+          <option value="business">Business Administration</option>
+          <option value="marketing">Marketing</option>
+          <option value="hr">Human Resources</option>
+          <option value="operations">Operations Management</option>
+          <option value="supply-chain">Supply Chain Management</option>
+          <option value="international-business">International Business</option>
+          <option value="entrepreneurship">Entrepreneurship</option>
+          <option value="law">Law</option>
+          <option value="psychology">Psychology</option>
+          <option value="sociology">Sociology</option>
+          <option value="political-science">Political Science</option>
+          <option value="history">History</option>
+          <option value="english">English Literature</option>
+          <option value="journalism">Journalism</option>
+          <option value="mass-comm">Mass Communication</option>
+          <option value="fine-arts">Fine Arts</option>
+          <option value="graphic-design">Graphic Design</option>
+          <option value="fashion-design">Fashion Design</option>
+          <option value="interior-design">Interior Design</option>
+          <option value="education">Education</option>
+          <option value="nursing">Nursing</option>
+          <option value="public-health">Public Health</option>
+          <option value="hospital-admin">Hospital Administration</option>
+          <option value="other">Other</option>
+        </select>
+
+        <label for="graduation_year">Graduation Year</label>
+        <select id="graduation_year" name="graduationYear">
+          <option value="">Select year</option>
+          <option value="2026">2026</option>
+          <option value="2027">2027</option>
+          <option value="2028">2028</option>
+        </select>
+
+        <label for="resume">Resume/CV</label>
+        <input id="resume" name="resume" type="file" accept=".pdf,.doc,.docx" />
+
+        <label for="consent">
+          <input id="consent" name="dataConsent" type="checkbox" required />
+          I consent to the processing of my personal data.
+        </label>
+
+        <button id="sf-submit" type="submit">Submit Application</button>
+      </form>
+    </main>
+  </body>
+</html>

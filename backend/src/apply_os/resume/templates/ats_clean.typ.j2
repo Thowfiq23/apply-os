@@ -1,0 +1,130 @@
+#set page(paper: "a4", margin: (top: 0.5in, bottom: 0.5in, left: 0.6in, right: 0.6in))
+#set text(font: "Libertinus Serif", size: 9.5pt)
+#set par(leading: 0.55em, spacing: 0.55em, justify: false)
+#set list(indent: 0.16in, spacing: 0.12em)
+
+#let section(title) = block(above: 0.85em, below: 0.25em)[
+  #text(size: 10.5pt, weight: "bold")[#title]
+  #line(length: 100%, stroke: 0.5pt)
+]
+
+{% macro coding_profiles_block() -%}
+{% for profile in plan.coding_profiles -%}
+*{{ profile.platform | escape_typst }}*: {{ profile.handle | escape_typst }}{% if profile.rating is not none %} | Rating: {{ profile.rating | escape_typst }}{% endif %}{% if profile.badge %} | Badge: {{ profile.badge | escape_typst }}{% endif %}{% if profile.solved_count is not none %} | Solved: {{ profile.solved_count | escape_typst }}{% endif %}
+#linebreak()
+{% endfor -%}
+{%- endmacro %}
+
+#align(center)[
+  #text(size: 15pt, weight: "bold")[{{ vault.full_name | escape_typst }}]
+  #linebreak()
+  {{ vault.email | escape_typst }} | {{ vault.phone | escape_typst }} | {{ vault.location_city | escape_typst }}, {{ vault.location_country | escape_typst }}
+{% if profile.links.github %}
+  #linebreak()
+  {{ profile.links.github | escape_typst }}
+{% endif %}
+{% if profile.links.linkedin %}
+  #linebreak()
+  {{ profile.links.linkedin | escape_typst }}
+{% endif %}
+{% if profile.links.portfolio %}
+  #linebreak()
+  {{ profile.links.portfolio | escape_typst }}
+{% endif %}
+]
+
+#section("Education")
+#text(weight: "bold")[{{ profile.degree_legal_title | escape_typst }}]
+#parbreak()
+{{ profile.institution | escape_typst }} | CGPA: {{ profile.cgpa | escape_typst }}/{{ profile.cgpa_scale | escape_typst }} | Expected Graduation: {{ profile.expected_graduation_year | escape_typst }}
+{% if plan.coursework %}
+#parbreak()
+*Relevant Coursework:* {{ plan.coursework | join(", ") | escape_typst }}
+{% endif %}
+{% if plan.pin_coding_profiles and plan.coding_profiles %}
+#parbreak()
+*Competitive Programming:*
+#linebreak()
+{{ coding_profiles_block() }}
+{% endif %}
+
+{% if plan.skill_sections %}
+#section("Technical Skills")
+{% for category, skills in plan.skill_sections %}
+*{{ category | escape_typst }}:* {{ skills | join(", ") | escape_typst }}
+#linebreak()
+{% endfor %}
+{% endif %}
+
+{% if plan.experience_items %}
+#section("Experience")
+{% for item in plan.experience_items %}
+#text(weight: "bold")[{{ item.title | escape_typst }}]{% if item.organization %} | {{ item.organization | escape_typst }}{% endif %}{% if item.date_range %} | {{ item.date_range | escape_typst }}{% endif %}
+#parbreak()
+{{ item.content | replace("\n", " ") | escape_typst }}
+{% if item.tech_stack %}
+#parbreak()
+*Tech Stack:* {{ item.tech_stack | join(", ") | escape_typst }}
+{% endif %}
+{% if item.metrics_json %}
+#parbreak()
+*Metrics:*
+{% for metric in item.metrics_json %}
+{% for key, value in metric | dictsort %}
+{% if value is not none %}
+- {{ key | replace("_", " ") | escape_typst }}: {{ value | escape_typst }}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% endif %}
+#parbreak()
+{% endfor %}
+{% endif %}
+
+{% if plan.project_items %}
+#section("Projects")
+{% for item in plan.project_items %}
+#text(weight: "bold")[{{ item.title | escape_typst }}]{% if item.date_range %} | {{ item.date_range | escape_typst }}{% endif %}
+{% if item.tech_stack %}
+#parbreak()
+*Tech Stack:* {{ item.tech_stack | join(", ") | escape_typst }}
+{% endif %}
+#parbreak()
+{{ item.content | replace("\n", " ") | escape_typst }}
+{% if item.metrics_json %}
+#parbreak()
+*Metrics:*
+{% for metric in item.metrics_json %}
+{% for key, value in metric | dictsort %}
+{% if value is not none %}
+- {{ key | replace("_", " ") | escape_typst }}: {{ value | escape_typst }}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% endif %}
+#parbreak()
+{% endfor %}
+{% endif %}
+
+{% if (plan.coding_profiles and not plan.pin_coding_profiles) or plan.certification_items %}
+#section("Competitive Programming & Certifications")
+{% if plan.coding_profiles and not plan.pin_coding_profiles %}
+{{ coding_profiles_block() }}
+{% endif %}
+{% for item in plan.certification_items %}
+#text(weight: "bold")[{{ item.title | escape_typst }}]{% if item.organization %} | {{ item.organization | escape_typst }}{% endif %}{% if item.date_range %} | {{ item.date_range | escape_typst }}{% endif %}
+#parbreak()
+{{ item.content | replace("\n", " ") | escape_typst }}
+{% if item.metrics_json %}
+#parbreak()
+{% for metric in item.metrics_json %}
+{% for key, value in metric | dictsort %}
+{% if value is not none %}
+- {{ key | replace("_", " ") | escape_typst }}: {{ value | escape_typst }}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% endif %}
+#parbreak()
+{% endfor %}
+{% endif %}

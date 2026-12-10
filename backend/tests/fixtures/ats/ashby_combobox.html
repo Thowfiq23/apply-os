@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Founding Engineer - Acme (Ashby)</title>
+  </head>
+  <body>
+    <main>
+      <h1>Founding Engineer</h1>
+      <form id="ashby-application" method="post">
+        <label for="full-name">Full Name</label>
+        <input id="full-name" name="fullName" type="text" required />
+
+        <label id="university-label" for="university-combobox">University</label>
+        <div
+          id="university-combobox"
+          role="combobox"
+          aria-labelledby="university-label"
+          aria-controls="university-listbox"
+          aria-expanded="false"
+          data-value=""
+        ></div>
+        <div id="university-listbox" role="listbox" style="display: none">
+          <div role="option" data-value="mit">Massachusetts Institute of Technology</div>
+          <div role="option" data-value="iitb">Indian Institute of Technology Bombay</div>
+          <div role="option" data-value="stanford">Stanford University</div>
+        </div>
+
+        <fieldset>
+          <legend>Do you require visa sponsorship?</legend>
+          <label for="visa-yes">
+            <input
+              id="visa-yes"
+              name="visaSponsorship"
+              type="radio"
+              value="Yes"
+              data-reveal-on-click="#visa-details-container"
+            />
+            Yes
+          </label>
+          <label for="visa-no">
+            <input id="visa-no" name="visaSponsorship" type="radio" value="No" />
+            No
+          </label>
+        </fieldset>
+
+        <div id="visa-details-container" style="display: none">
+          <label for="visa-details-text">Visa details</label>
+          <input id="visa-details-text" name="visaDetails" type="text" />
+        </div>
+
+        <div id="additional-question-container" style="display: none">
+          <label for="additional-question">Anything else we should know?</label>
+          <textarea id="additional-question" name="additionalQuestion"></textarea>
+        </div>
+
+        <button id="ashby-submit" type="submit">Submit Application</button>
+      </form>
+    </main>
+  </body>
+</html>

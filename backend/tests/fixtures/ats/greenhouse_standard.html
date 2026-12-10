@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Software Engineer, Backend - Acme</title>
+  </head>
+  <body>
+    <header>
+      <h1>Software Engineer, Backend</h1>
+      <p>Acme Labs &middot; Bengaluru, India &middot; Remote friendly</p>
+    </header>
+    <main>
+      <form id="application-form" action="/acme/jobs/1/apply" method="post">
+        <input type="hidden" id="token" name="token" value="greenhouse-form-token" />
+
+        <div style="display: none">
+          <label for="middle_name">Middle Name</label>
+          <input id="middle_name" name="middle_name" type="text" />
+        </div>
+        <div aria-hidden="true">
+          <label for="aria_hidden_input">Aria Hidden Field</label>
+          <input id="aria_hidden_input" name="aria_hidden_input" type="text" />
+        </div>
+        <div style="visibility: hidden">
+          <label for="visibility_hidden_input">Invisible Field</label>
+          <input id="visibility_hidden_input" name="visibility_hidden_input" type="text" />
+        </div>
+
+        <fieldset>
+          <legend>Contact Information</legend>
+
+          <label for="first_name">First Name</label>
+          <input id="first_name" name="first_name" type="text" required />
+
+          <label for="last_name">Last Name</label>
+          <input id="last_name" name="last_name" type="text" required />
+
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" required />
+
+          <label for="phone">Phone</label>
+          <input id="phone" name="phone" type="tel" />
+
+          <label for="linkedin">LinkedIn Profile</label>
+          <input id="linkedin" name="linkedin" type="url" />
+        </fieldset>
+
+        <fieldset>
+          <legend>Education</legend>
+          <label for="major">Major / Field of Study</label>
+          <select id="major" name="major" required>
+            <option value="">Select a major</option>
+            <option value="ai-ds">Artificial Intelligence and Data Science</option>
+            <option value="cse">Computer Science and Engineering</option>
+            <option value="cs">Computer Science</option>
+            <option value="ds">Data Science</option>
+            <option value="it">Information Technology</option>
+            <option value="ece">Electronics and Communication Engineering</option>
+            <option value="eee">Electrical and Electronics Engineering</option>
+            <option value="mech">Mechanical Engineering</option>
+            <option value="civil">Civil Engineering</option>
+            <option value="chem">Chemical Engineering</option>
+            <option value="aero">Aerospace Engineering</option>
+            <option value="biomed">Biomedical Engineering</option>
+            <option value="biotech">Biotechnology</option>
+            <option value="env">Environmental Engineering</option>
+            <option value="industrial">Industrial Engineering</option>
+            <option value="instrumentation">Instrumentation Engineering</option>
+            <option value="mining">Mining Engineering</option>
+            <option value="petroleum">Petroleum Engineering</option>
+            <option value="production">Production Engineering</option>
+            <option value="robotics">Robotics and Automation</option>
+            <option value="mechatronics">Mechatronics</option>
+            <option value="automotive">Automotive Engineering</option>
+            <option value="marine">Marine Engineering</option>
+            <option value="metallurgical">Metallurgical Engineering</option>
+            <option value="nuclear">Nuclear Engineering</option>
+            <option value="ocean">Ocean Engineering</option>
+            <option value="textile">Textile Engineering</option>
+            <option value="agricultural">Agricultural Engineering</option>
+            <option value="food">Food Technology</option>
+            <option value="pharmacy">Pharmacy</option>
+            <option value="architecture">Architecture</option>
+            <option value="math-computing">Mathematics and Computing</option>
+            <option value="applied-math">Applied Mathematics</option>
+            <option value="statistics">Statistics</option>
+            <option value="physics">Physics</option>
+            <option value="chemistry">Chemistry</option>
+            <option value="biology">Biology</option>
+            <option value="economics">Economics</option>
+            <option value="finance">Finance</option>
+            <option value="accounting">Accounting</option>
+            <option value="business">Business Administration</option>
+            <option value="marketing">Marketing</option>
+            <option value="hr">Human Resources</option>
+            <option value="operations">Operations Management</option>
+            <option value="supply-chain">Supply Chain Management</option>
+            <option value="international-business">International Business</option>
+            <option value="entrepreneurship">Entrepreneurship</option>
+            <option value="law">Law</option>
+            <option value="psychology">Psychology</option>
+            <option value="sociology">Sociology</option>
+            <option value="political-science">Political Science</option>
+            <option value="history">History</option>
+            <option value="english">English Literature</option>
+            <option value="journalism">Journalism</option>
+            <option value="mass-comm">Mass Communication</option>
+            <option value="fine-arts">Fine Arts</option>
+            <option value="graphic-design">Graphic Design</option>
+            <option value="fashion-design">Fashion Design</option>
+            <option value="interior-design">Interior Design</option>
+            <option value="education">Education</option>
+            <option value="nursing">Nursing</option>
+            <option value="public-health">Public Health</option>
+            <option value="hospital-admin">Hospital Administration</option>
+            <option value="other">Other</option>
+          </select>
+
+          <label for="resume">Resume/CV</label>
+          <input id="resume" name="resume" type="file" accept=".pdf,.doc,.docx" />
+        </fieldset>
+
+        <fieldset>
+          <legend>Work Authorization</legend>
+          <p>Will you now or in the future require sponsorship to work in India?</p>
+          <label for="sponsorship_yes">
+            <input id="sponsorship_yes" name="sponsorship" type="radio" value="Yes" />
+            Yes
+          </label>
+          <label for="sponsorship_no">
+            <input id="sponsorship_no" name="sponsorship" type="radio" value="No" />
+            No
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Additional Questions</legend>
+          <label for="why_join">Why do you want to join?</label>
+          <textarea id="why_join" name="why_join" maxlength="500"></textarea>
+        </fieldset>
+
+        <button id="submit_application" type="submit">Submit Application</button>
+      </form>
+    </main>
+  </body>
+</html>

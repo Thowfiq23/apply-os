@@ -1,0 +1,25 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md"
+  ],
+  "permission": {
+    "edit": "allow",
+    "skill": {
+      "*": "allow"
+    },
+    "bash": {
+      "pytest*": "allow",
+      "ruff*": "allow",
+      "mypy*": "allow",
+      "alembic*": "allow",
+      "npx supabase*": "allow",
+      "supabase*": "allow",
+      "python*": "allow",
+      "npm run*": "allow",
+      "docker compose*": "ask",
+      "git push*": "deny",
+      "rm -rf*": "deny"
+    }
+  }
+}

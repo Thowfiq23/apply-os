@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Verify your identity - Acme Careers</title>
+  </head>
+  <body>
+    <main>
+      <div class="step-indicator">Step 2 of 4</div>
+      <h1>Verify your identity</h1>
+      <p>
+        We sent a verification code to your email address. Enter the code sent to your inbox to
+        continue with your application.
+      </p>
+
+      <form id="workday-verification" method="post">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" value="candidate@example.com" readonly />
+
+        <div class="g-recaptcha" data-sitekey="offline-test-site-key"></div>
+
+        <label for="verificationCode">Verification Code</label>
+        <input
+          id="verificationCode"
+          name="verificationCode"
+          type="text"
+          inputmode="numeric"
+          maxlength="6"
+          autocomplete="one-time-code"
+        />
+
+        <button id="verify-code" type="submit">Verify</button>
+      </form>
+    </main>
+  </body>
+</html>

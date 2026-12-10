@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Data Engineer - Acme (SmartRecruiters)</title>
+  </head>
+  <body>
+    <main>
+      <h1>Data Engineer</h1>
+      <p>Acme Labs &middot; Hybrid &middot; Bengaluru</p>
+      <form id="smartrecruiters-application" action="/acme/jobs/1/apply" method="post">
+        <input type="hidden" id="sr-job-id" name="jobId" value="7430001" />
+
+        <label for="first_name">First Name</label>
+        <input id="first_name" name="firstName" type="text" required />
+
+        <label for="last_name">Last Name</label>
+        <input id="last_name" name="lastName" type="text" required />
+
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required />
+
+        <label for="phone">Phone Number</label>
+        <input id="phone" name="phoneNumber" type="tel" />
+
+        <label for="country">Country</label>
+        <select id="country" name="country">
+          <option value="">Select country</option>
+          <option value="in">India</option>
+          <option value="us">United States</option>
+          <option value="gb">United Kingdom</option>
+          <option value="de">Germany</option>
+        </select>
+
+        <fieldset>
+          <legend>Are you legally authorized to work in India?</legend>
+          <label for="auth_yes">
+            <input id="auth_yes" name="workAuthorization" type="radio" value="Yes" />
+            Yes
+          </label>
+          <label for="auth_no">
+            <input id="auth_no" name="workAuthorization" type="radio" value="No" />
+            No
+          </label>
+        </fieldset>
+
+        <label for="resume">Resume</label>
+        <input id="resume" name="resume" type="file" accept=".pdf,.docx" />
+
+        <label for="additional_info">Additional Information</label>
+        <textarea id="additional_info" name="additionalInformation" maxlength="800"></textarea>
+
+        <label for="consent">
+          <input id="consent" name="gdprConsent" type="checkbox" required />
+          I consent to Acme processing my application data.
+        </label>
+
+        <button id="sr-submit" type="submit">Submit Application</button>
+      </form>
+    </main>
+  </body>
+</html>

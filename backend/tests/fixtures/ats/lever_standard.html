@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Backend Engineer - Acme (Lever)</title>
+  </head>
+  <body>
+    <main>
+      <h1>Backend Engineer</h1>
+      <p>Acme Labs &middot; Bengaluru, India</p>
+      <form id="lever-application" action="/acme/apply" method="post">
+        <input type="hidden" id="lever-token" name="leverToken" value="offline-token" />
+
+        <label for="full_name">Full Name</label>
+        <input id="full_name" name="name" type="text" required />
+
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" required />
+
+        <label for="phone">Phone</label>
+        <input id="phone" name="phone" type="tel" />
+
+        <label for="current_company">Current Company</label>
+        <input id="current_company" name="org" type="text" />
+
+        <label for="linkedin">LinkedIn URL</label>
+        <input id="linkedin" name="urls[LinkedIn]" type="url" />
+
+        <label for="location">Current Location</label>
+        <select id="location" name="location">
+          <option value="">Select a location</option>
+          <option value="bengaluru">Bengaluru, India</option>
+          <option value="hyderabad">Hyderabad, India</option>
+          <option value="pune">Pune, India</option>
+          <option value="remote">Remote, India</option>
+        </select>
+
+        <label for="resume">Resume/CV</label>
+        <input id="resume" name="resume" type="file" accept=".pdf,.doc,.docx" />
+
+        <label for="hear_about">How did you hear about this role?</label>
+        <select id="hear_about" name="hearAbout">
+          <option value="">Select an option</option>
+          <option value="linkedin">LinkedIn</option>
+          <option value="referral">Employee referral</option>
+          <option value="careers">Acme careers page</option>
+          <option value="other">Other</option>
+        </select>
+
+        <label for="why_acme">Why do you want to work at Acme?</label>
+        <textarea id="why_acme" name="whyAcme" maxlength="1000"></textarea>
+
+        <button id="lever-submit" type="submit">Submit Application</button>
+      </form>
+    </main>
+  </body>
+</html>
