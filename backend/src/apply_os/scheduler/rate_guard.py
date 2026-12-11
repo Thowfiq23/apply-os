@@ -82,10 +82,24 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(UTC)
 
 
-def _jitter_bounds(ats_provider: AtsProvider) -> tuple[float, float]:
-    if ats_provider in _ENTERPRISE_PROVIDERS:
-        return _ENTERPRISE_JITTER
-    return _STANDARD_JITTER
+def _jitter_bounds(
+    ats_provider: AtsProvider,
+    *,
+    min_cooldown_seconds: float | None = None,
+    max_cooldown_seconds: float | None = None,
+) -> tuple[float, float]:
+    enterprise = ats_provider in _ENTERPRISE_PROVIDERS
+    base_low, base_high = _ENTERPRISE_JITTER if enterprise else _STANDARD_JITTER
+    if min_cooldown_seconds is None and max_cooldown_seconds is None:
+        return base_low, base_high
+    low = float(min_cooldown_seconds) if min_cooldown_seconds is not None else base_low
+    high = float(max_cooldown_seconds) if max_cooldown_seconds is not None else base_high
+    if enterprise:
+        low = max(base_low, low)
+        high = max(base_high, high)
+    if high < low:
+        high = low
+    return low, high
 
 
 def compute_cooldown_seconds(
@@ -94,13 +108,19 @@ def compute_cooldown_seconds(
     rng: random.Random | None = None,
     *,
     retry_after_seconds: float | None = None,
+    min_cooldown_seconds: float | None = None,
+    max_cooldown_seconds: float | None = None,
 ) -> float:
     """Return a deterministic cooldown for the given provider and failure count."""
     if consecutive_429s < 0:
         raise ValueError("consecutive_429s must be non-negative")
 
     generator = rng if rng is not None else random.Random()
-    low, high = _jitter_bounds(ats_provider)
+    low, high = _jitter_bounds(
+        ats_provider,
+        min_cooldown_seconds=min_cooldown_seconds,
+        max_cooldown_seconds=max_cooldown_seconds,
+    )
     jitter = generator.uniform(low, high)
 
     if consecutive_429s == 0:
@@ -207,9 +227,23 @@ class AtsRateLimitGuard:
         store: AtsRateLimitStore,
         *,
         rng: random.Random | None = None,
+        min_cooldown_seconds: float | None = None,
+        max_cooldown_seconds: float | None = None,
     ) -> None:
+        if min_cooldown_seconds is not None and min_cooldown_seconds < 0:
+            raise ValueError("min_cooldown_seconds must be non-negative")
+        if max_cooldown_seconds is not None and max_cooldown_seconds < 0:
+            raise ValueError("max_cooldown_seconds must be non-negative")
+        if (
+            min_cooldown_seconds is not None
+            and max_cooldown_seconds is not None
+            and min_cooldown_seconds > max_cooldown_seconds
+        ):
+            raise ValueError("min_cooldown_seconds must not exceed max_cooldown_seconds")
         self._store = store
         self._rng = rng if rng is not None else random.Random()
+        self._min_cooldown_seconds = min_cooldown_seconds
+        self._max_cooldown_seconds = max_cooldown_seconds
 
     async def get_active_cooldowns(self, now: datetime) -> dict[AtsProvider, datetime]:
         return await self._store.active_cooldowns(now)
@@ -233,6 +267,8 @@ class AtsRateLimitGuard:
             consecutive_429s,
             self._rng,
             retry_after_seconds=retry_after_seconds,
+            min_cooldown_seconds=self._min_cooldown_seconds,
+            max_cooldown_seconds=self._max_cooldown_seconds,
         )
         state = AtsRateLimitState(
             ats_provider=ats_provider,

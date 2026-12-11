@@ -152,6 +152,21 @@ def test_work_authorization_and_sponsorship_are_country_aware() -> None:
 
 
 @pytest.mark.unit
+def test_authorization_question_mentioning_sponsorship_uses_country_rule() -> None:
+    vault = make_vault(profile=make_profile(requires_sponsorship=True))
+    field = make_field(
+        "Are you legally authorized to work in the United States without sponsorship?",
+        field_id="us_auth_without_sponsorship",
+        field_type="select",
+        options=["Yes", "No"],
+    )
+
+    fills = _fills(map_tier0_fields([field], vault, DomainTag.SWE_BACKEND))
+
+    assert fills == {"us_auth_without_sponsorship": "No"}
+
+
+@pytest.mark.unit
 def test_constrained_major_falls_back_to_cse_for_swe_tracks() -> None:
     field = make_field(
         "Major / Field of Study",

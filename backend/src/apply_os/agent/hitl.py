@@ -113,7 +113,17 @@ class HitlResolution(StrictModel):
     completed: bool = False
     field_id: str | None = None
     option: str | None = None
+    otp_code: str | None = None
     answers: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("otp_code")
+    @classmethod
+    def _otp_shape(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.isdigit() or not 4 <= len(value) <= 10:
+            raise ValueError("otp_code must be 4 to 10 digits")
+        return value
 
     @field_validator("answers")
     @classmethod
@@ -140,7 +150,10 @@ class HitlResolution(StrictModel):
         if self.reason is HitlReason.CO_PILOT_SUBMIT_APPROVAL:
             return {"approved": self.approved}
         if self.reason in {HitlReason.CAPTCHA, HitlReason.OTP}:
-            return {"completed": self.completed}
+            value: dict[str, Any] = {"completed": self.completed}
+            if self.reason is HitlReason.OTP and self.otp_code is not None:
+                value["otp_code"] = self.otp_code
+            return value
         if self.reason is HitlReason.MAJOR_DROPDOWN_HITL_REQUIRED:
             return {
                 "field_id": self.field_id or "",

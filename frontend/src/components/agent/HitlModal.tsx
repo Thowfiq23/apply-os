@@ -76,6 +76,54 @@ function readStringList(
   return [];
 }
 
+interface DraftRow {
+  field_id: string;
+  field_label: string;
+  answer: string;
+  save_to_qa_memory: boolean;
+}
+
+function readDrafts(payload: Record<string, JsonValue>): DraftRow[] {
+  const raw = payload.drafts;
+  if (Array.isArray(raw)) {
+    const rows: DraftRow[] = [];
+    for (const item of raw) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) {
+        continue;
+      }
+      const record = item as Record<string, JsonValue>;
+      const fieldId = typeof record.field_id === "string" ? record.field_id.trim() : "";
+      const fieldLabel =
+        typeof record.field_label === "string" ? record.field_label.trim() : "";
+      const draftAnswer =
+        typeof record.draft_answer === "string" ? record.draft_answer : "";
+      if (fieldId === "" && fieldLabel === "") {
+        continue;
+      }
+      rows.push({
+        field_id: fieldId === "" ? fieldLabel : fieldId,
+        field_label: fieldLabel,
+        answer: draftAnswer,
+        save_to_qa_memory: true,
+      });
+    }
+    if (rows.length > 0) {
+      return rows;
+    }
+  }
+  const label =
+    readString(payload, ["question", "field_label", "label", "prompt"]) ??
+    "Generated free-text answer";
+  return [
+    {
+      field_id: label,
+      field_label: label,
+      answer: readString(payload, ["draft_answer", "answer", "suggested_answer"]) ?? "",
+      save_to_qa_memory: true,
+    },
+  ];
+}
+
 export interface HitlModalProps {
   jobId: string;
   company: string;
@@ -94,6 +142,7 @@ export function HitlModal({
   onSubmit,
 }: HitlModalProps) {
   const copy = REASON_COPY[reason];
+  const autoResume = payload.auto_resume === true;
   const [otp, setOtp] = useState("");
   const [captchaSolved, setCaptchaSolved] = useState(false);
   const [majorOptions] = useState<string[]>(() =>
@@ -102,17 +151,15 @@ export function HitlModal({
   const [majorOption, setMajorOption] = useState(() =>
     readString(payload, ["selected_major_option", "current_option", "value"]) ?? "",
   );
-  const [question] = useState(
-    () =>
-      readString(payload, ["question", "field_label", "label", "prompt"]) ??
-      "Generated free-text answer",
-  );
-  const [draftAnswer, setDraftAnswer] = useState(() =>
-    readString(payload, ["draft_answer", "answer", "suggested_answer"]),
-  );
-  const [saveToMemory, setSaveToMemory] = useState(true);
+  const [drafts, setDrafts] = useState<DraftRow[]>(() => readDrafts(payload));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+
+  function updateDraft(index: number, patch: Partial<DraftRow>): void {
+    setDrafts((current) =>
+      current.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)),
+    );
+  }
 
   const contextEntries = Object.entries(payload)
     .filter(
@@ -138,8 +185,8 @@ export function HitlModal({
         return;
       }
       if (reason === "LOW_CONFIDENCE_REVIEW" && decision === "edit") {
-        if (draftAnswer === undefined || draftAnswer.trim() === "") {
-          setError(new Error("Edit the answer before submitting."));
+        if (drafts.length === 0 || drafts.some((draft) => draft.answer.trim() === "")) {
+          setError(new Error("Edit every low-confidence answer before submitting."));
           return;
         }
       }
@@ -156,14 +203,13 @@ export function HitlModal({
       if (reason === "MAJOR_DROPDOWN_HITL_REQUIRED") {
         candidate.selected_major_option = majorOption.trim();
       }
-      if (reason === "LOW_CONFIDENCE_REVIEW" && decision === "edit" && draftAnswer !== undefined) {
-        candidate.edited_answers = [
-          {
-            field_id: question,
-            answer: draftAnswer.trim(),
-            save_to_qa_memory: saveToMemory,
-          },
-        ];
+      if (reason === "LOW_CONFIDENCE_REVIEW" && decision === "edit") {
+        candidate.edited_answers = drafts.map((draft) => ({
+          field_id: draft.field_id,
+          ...(draft.field_label.trim() === "" ? {} : { field_label: draft.field_label.trim() }),
+          answer: draft.answer.trim(),
+          save_to_qa_memory: draft.save_to_qa_memory,
+        }));
       }
     }
 
@@ -244,7 +290,9 @@ export function HitlModal({
         </div>
 
         <p id="hitl-description" className="mt-3 text-sm leading-relaxed text-slate-300">
-          {copy.description}
+          {autoResume && reason === "QUOTA_EXHAUSTED_MANUAL_FINISH"
+            ? "All free providers are at their daily ceiling. The run is parked and will resume automatically after the next quota reset."
+            : copy.description}
         </p>
 
         <div className="mt-3 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-[11px] text-slate-500">
@@ -323,35 +371,49 @@ export function HitlModal({
           ) : null}
 
           {reason === "LOW_CONFIDENCE_REVIEW" ? (
-            <>
-              <p className="rounded-lg border border-white/10 bg-[#050912] px-3 py-2 text-xs text-slate-300">
-                <span className="text-slate-500">Question: </span>
-                {question}
-              </p>
-              <Field label="Answer" htmlFor="hitl-answer">
-                <textarea
-                  id="hitl-answer"
-                  className={cn(inputClass, "min-h-28 resize-y")}
-                  value={draftAnswer ?? ""}
-                  onChange={(event) => setDraftAnswer(event.target.value)}
-                />
-              </Field>
-              <label className="flex items-center gap-2 text-xs text-slate-300">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 accent-cyan-400"
-                  checked={saveToMemory}
-                  onChange={(event) => setSaveToMemory(event.target.checked)}
-                />
-                Save the edited answer to Q&amp;A memory
-              </label>
-            </>
+            <div className="space-y-3">
+              {drafts.map((draft, index) => {
+                const answerId = `hitl-answer-${index}`;
+                const answerLabel = drafts.length > 1 ? `Answer ${index + 1}` : "Answer";
+                return (
+                  <div
+                    key={`${draft.field_id}-${index}`}
+                    className="space-y-2 rounded-lg border border-white/10 bg-[#050912] px-3 py-2"
+                  >
+                    <p className="text-xs text-slate-300">
+                      <span className="text-slate-500">Question: </span>
+                      {draft.field_label || draft.field_id}
+                    </p>
+                    <Field label={answerLabel} htmlFor={answerId}>
+                      <textarea
+                        id={answerId}
+                        className={cn(inputClass, "min-h-24 resize-y")}
+                        value={draft.answer}
+                        onChange={(event) => updateDraft(index, { answer: event.target.value })}
+                      />
+                    </Field>
+                    <label className="flex items-center gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-cyan-400"
+                        checked={draft.save_to_qa_memory}
+                        onChange={(event) =>
+                          updateDraft(index, { save_to_qa_memory: event.target.checked })
+                        }
+                      />
+                      Save the edited answer to Q&amp;A memory
+                    </label>
+                  </div>
+                );
+              })}
+            </div>
           ) : null}
 
           {reason === "QUOTA_EXHAUSTED_MANUAL_FINISH" ? (
             <div className="rounded-lg border border-amber-400/20 bg-amber-400/[0.06] px-3 py-2 text-xs leading-relaxed text-amber-100/80">
-              No provider has reserve tokens left. Marking for manual finish keeps the audit trail
-              and avoids another network attempt.
+              {autoResume
+                ? "No action is needed. The scheduler wakes this job automatically after the earliest provider reset."
+                : "No provider has reserve tokens left. Marking for manual finish keeps the audit trail and avoids another network attempt."}
             </div>
           ) : null}
 
@@ -370,32 +432,45 @@ export function HitlModal({
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            className={dangerButtonClass}
-            onClick={() => void submit("abort")}
-            disabled={busy}
-          >
-            Abort run
-          </button>
-          {reason === "LOW_CONFIDENCE_REVIEW" ? (
+          {autoResume ? (
             <button
               type="button"
               className={secondaryButtonClass}
-              onClick={() => void submit("edit")}
+              onClick={onClose}
               disabled={busy}
             >
-              Submit edit
+              Close without resuming
             </button>
-          ) : null}
-          <button
-            type="button"
-            className={primaryButtonClass}
-            onClick={() => void submit(primaryDecision)}
-            disabled={busy}
-          >
-            {busy ? "Resuming…" : primaryLabel}
-          </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={dangerButtonClass}
+                onClick={() => void submit("abort")}
+                disabled={busy}
+              >
+                Abort run
+              </button>
+              {reason === "LOW_CONFIDENCE_REVIEW" ? (
+                <button
+                  type="button"
+                  className={secondaryButtonClass}
+                  onClick={() => void submit("edit")}
+                  disabled={busy}
+                >
+                  Submit edit
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={primaryButtonClass}
+                onClick={() => void submit(primaryDecision)}
+                disabled={busy}
+              >
+                {busy ? "Resuming…" : primaryLabel}
+              </button>
+            </>
+          )}
         </div>
 
         {error === null ? null : (

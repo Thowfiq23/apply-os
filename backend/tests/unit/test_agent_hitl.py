@@ -110,6 +110,10 @@ def test_request_rejects_unknown_reason_and_missing_ids() -> None:
         (HitlResolution(reason=HitlReason.CAPTCHA, completed=True), {"completed": True}),
         (HitlResolution(reason=HitlReason.OTP, completed=False), {"completed": False}),
         (
+            HitlResolution(reason=HitlReason.OTP, completed=True, otp_code="123456"),
+            {"completed": True, "otp_code": "123456"},
+        ),
+        (
             HitlResolution(
                 reason=HitlReason.MAJOR_DROPDOWN_HITL_REQUIRED,
                 field_id="#major",
@@ -158,6 +162,17 @@ def test_major_resolution_requires_option_and_answers_must_have_text() -> None:
             reason=HitlReason.QUOTA_EXHAUSTED_MANUAL_FINISH,
             answers={"Why do you want to join?": "   "},
         )
+
+
+def test_otp_resolution_rejects_malformed_codes() -> None:
+    with pytest.raises(ValidationError):
+        HitlResolution(reason=HitlReason.OTP, completed=True, otp_code="12ab")
+
+    with pytest.raises(ValidationError):
+        HitlResolution(reason=HitlReason.OTP, completed=True, otp_code="123")
+
+    with pytest.raises(ValidationError):
+        HitlResolution(reason=HitlReason.OTP, completed=True, otp_code="12345678901")
 
 
 def test_resolution_accepts_canonical_reason_strings() -> None:

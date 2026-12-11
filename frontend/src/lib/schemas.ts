@@ -575,6 +575,7 @@ export const agentControlResponseSchema = z
 export const hitlEditedAnswerSchema = z
   .object({
     field_id: z.string().min(1),
+    field_label: z.string().min(1).nullable().optional(),
     answer: z.string().min(1),
     save_to_qa_memory: z.boolean().default(false),
     track_scope: trackScopeSchema.nullable().optional(),

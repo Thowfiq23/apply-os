@@ -173,6 +173,7 @@ class ApplicationStateModel(StrictModel):
     run_mode: str = RunMode.DRY_RUN.value
     ats_provider: str = AtsProvider.OTHER.value
     apply_url: str = Field(min_length=1)
+    jd_text: str = ""
     domain_tag: str = DomainTag.SWE_GENERAL.value
     apply_deadline: DatetimeValue | None = None
     resume_track: str = ResumeTrack.SWE_BACKEND.value
@@ -201,6 +202,7 @@ class ApplicationStateModel(StrictModel):
     error_code: ApplyErrorCodeValue | None = None
     submitted: bool = False
     dry_run_completed: bool = False
+    quota_paused: bool = False
     needs_loop: bool = False
     applied_field_ids: list[str] = Field(default_factory=list)
     final_snapshot: SerializedSnapshot | None = None
@@ -256,6 +258,7 @@ class ApplicationState(TypedDict, total=False):
     run_mode: str
     ats_provider: str
     apply_url: str
+    jd_text: str
     domain_tag: str
     apply_deadline: str | None
     resume_track: str
@@ -284,6 +287,7 @@ class ApplicationState(TypedDict, total=False):
     error_code: str | None
     submitted: bool
     dry_run_completed: bool
+    quota_paused: bool
     needs_loop: bool
     applied_field_ids: list[str]
     final_snapshot: dict[str, Any] | None
@@ -312,6 +316,7 @@ def new_application_state(
     domain_tag: DomainTag,
     apply_deadline: datetime | None = None,
     resume_track: ResumeTrack | None = None,
+    jd_text: str = "",
 ) -> ApplicationState:
     """Build a validated, fully serializable initial state."""
     deadline: datetime | None = None
@@ -330,6 +335,7 @@ def new_application_state(
         run_mode=run_mode.value,
         ats_provider=ats_provider.value,
         apply_url=apply_url,
+        jd_text=jd_text,
         domain_tag=domain_tag.value,
         apply_deadline=deadline,
         resume_track=track.value,

@@ -78,6 +78,8 @@ class ApplicationWorker:
         executor: Callable[[JobRecordModel], Awaitable[JobExecutionOutcome]],
         max_attempts: int = 3,
         clock: Callable[[], datetime] | None = None,
+        admission: Callable[[datetime], Awaitable[bool]] | None = None,
+        paused_quota_available: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1")
@@ -86,6 +88,8 @@ class ApplicationWorker:
         self._executor = executor
         self._max_attempts = max_attempts
         self._clock = clock if clock is not None else (lambda: datetime.now(UTC))
+        self._admission = admission
+        self._paused_quota_available = paused_quota_available
 
     async def run_once(self) -> WorkerTickResult:
         """Run one expiry sweep, claim, execution, and status transition."""
@@ -93,10 +97,28 @@ class ApplicationWorker:
         now = self._clock()
 
         expired_count = await self._job_store.expire_stale_jobs(now)
+        if self._admission is not None and not await self._admission(now):
+            duration_ms = _elapsed_ms(started_at)
+            logger.info(
+                "worker_tick_blocked",
+                reason="daily_submit_cap",
+                expired_count=expired_count,
+                duration_ms=duration_ms,
+            )
+            return WorkerTickResult(
+                expired_count=expired_count,
+                duration_ms=duration_ms,
+            )
         cooldowns = await self._rate_guard.get_active_cooldowns(now)
+        include_paused_quota = (
+            await self._paused_quota_available()
+            if self._paused_quota_available is not None
+            else False
+        )
         job = await self._job_store.claim_next_job(
             now,
             blocked_providers=tuple(cooldowns),
+            include_paused_quota=include_paused_quota,
         )
         if job is None:
             duration_ms = _elapsed_ms(started_at)

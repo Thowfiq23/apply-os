@@ -55,6 +55,41 @@ def test_claim_statement_omits_provider_filter_when_no_providers_are_blocked() -
 
 
 @pytest.mark.unit
+def test_claim_statement_includes_paused_quota_only_when_requested() -> None:
+    default_sql = str(
+        build_claim_next_job_statement(_NOW).compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+    paused_sql = str(
+        build_claim_next_job_statement(_NOW, include_paused_quota=True).compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+    assert "'paused_quota'" not in default_sql
+    assert "'queued'" in default_sql
+    assert "'paused_quota'" in paused_sql
+    assert "'queued'" in paused_sql
+
+
+@pytest.mark.unit
+async def test_in_memory_claim_requires_quota_availability_for_paused_jobs() -> None:
+    job = make_job_record(status=JobStatus.PAUSED_QUOTA)
+    store = InMemoryJobQueueStore([job])
+
+    assert await store.claim_next_job(_NOW) is None
+
+    claimed = await store.claim_next_job(_NOW, include_paused_quota=True)
+
+    assert claimed is not None
+    assert claimed.id == job.id
+    assert claimed.status is JobStatus.RUNNING
+
+
+@pytest.mark.unit
 async def test_in_memory_store_prefers_critical_lane_then_priority() -> None:
     urgent = make_job_record(
         id="11111111-1111-4111-8111-111111111111",

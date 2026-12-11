@@ -22,7 +22,7 @@ from apply_os.scoring.matcher import classify_domain_tag
 from apply_os.storage import ArtifactStoreError
 
 from ..deps import ContainerDep, JobSortField
-from ..errors import ApiError
+from ..errors import ApiError, DuplicateJobError
 from ..schemas import JobDetailResponse, JobPatchRequest, ManualJobCreateRequest
 
 __all__ = ["router"]
@@ -70,10 +70,11 @@ async def create_manual_job(
 ) -> JobRecordModel:
     """Detect the ATS provider and queue an operator-supplied job immediately."""
     now = container.clock()
+    domain_text = payload.jd_text
     domain_tag = (
         payload.domain_tag
         if payload.domain_tag is not None
-        else classify_domain_tag(payload.title, "")
+        else classify_domain_tag(payload.title, domain_text)
     )
     job = JobRecordModel(
         external_hash=compute_external_hash(payload.company, payload.title, None),
@@ -83,7 +84,7 @@ async def create_manual_job(
         title=payload.title,
         domain_tag=domain_tag,
         apply_url=payload.apply_url,
-        jd_text="",
+        jd_text=domain_text,
         apply_deadline=payload.apply_deadline,
         is_starred=payload.is_starred,
         hard_filter_passed=True,
@@ -91,7 +92,14 @@ async def create_manual_job(
         created_at=now,
         updated_at=now,
     )
-    return await container.jobs.create_job(job)
+    try:
+        return await container.jobs.create_job(job)
+    except DuplicateJobError as exc:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            error_code=ApplyErrorCode.CRITIC_VALIDATION_FAILED,
+            detail="a manual job with this company and title already exists",
+        ) from exc
 
 
 @router.get("/jobs", response_model=list[JobRecordModel])

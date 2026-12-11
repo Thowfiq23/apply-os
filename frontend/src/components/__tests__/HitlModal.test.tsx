@@ -116,11 +116,66 @@ describe("HitlModal", () => {
       edited_answers: [
         {
           field_id: "Describe a project.",
+          field_label: "Describe a project.",
           answer: "New verified answer.",
           save_to_qa_memory: true,
         },
       ],
     });
+  });
+
+  it("edits every draft returned by a multi-field low-confidence interrupt", async () => {
+    const user = userEvent.setup();
+    const onSubmit = renderModal("LOW_CONFIDENCE_REVIEW", {
+      drafts: [
+        { field_id: "#why_join", field_label: "Why join?", draft_answer: "Draft A" },
+        {
+          field_id: "#project",
+          field_label: "Describe a project.",
+          draft_answer: "Draft B",
+        },
+      ],
+    });
+
+    const answers = screen.getAllByLabelText(/^Answer/);
+    expect(answers).toHaveLength(2);
+    await user.clear(answers[0]!);
+    await user.type(answers[0]!, "Grounded A");
+    await user.clear(answers[1]!);
+    await user.type(answers[1]!, "Grounded B");
+    await user.click(screen.getByRole("button", { name: "Submit edit" }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith({
+      decision: "edit",
+      edited_answers: [
+        {
+          field_id: "#why_join",
+          field_label: "Why join?",
+          answer: "Grounded A",
+          save_to_qa_memory: true,
+        },
+        {
+          field_id: "#project",
+          field_label: "Describe a project.",
+          answer: "Grounded B",
+          save_to_qa_memory: true,
+        },
+      ],
+    });
+  });
+
+  it("approves low-confidence drafts without forcing an edit", async () => {
+    const user = userEvent.setup();
+    const onSubmit = renderModal("LOW_CONFIDENCE_REVIEW", {
+      drafts: [{ field_id: "#why_join", field_label: "Why join?", draft_answer: "Draft A" }],
+    });
+
+    await user.click(screen.getByRole("button", { name: "Approve draft" }));
+
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({ decision: "approve", edited_answers: [] }),
+    );
   });
 
   it("approves a co-pilot submit and marks quota exhaustion for manual finish", async () => {
@@ -142,6 +197,17 @@ describe("HitlModal", () => {
     );
     await user.click(screen.getByRole("button", { name: "Mark for manual finish" }));
     await waitFor(() => expect(quota).toHaveBeenCalledWith({ decision: "edit", edited_answers: [] }));
+  });
+
+  it("shows no resolution buttons for automatically resuming quota pauses", () => {
+    renderModal("QUOTA_EXHAUSTED_MANUAL_FINISH", { auto_resume: true });
+
+    expect(screen.getByRole("button", { name: "Close without resuming" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Abort run" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Mark for manual finish" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/resume automatically/i)).toBeInTheDocument();
   });
 
   it("aborts every interrupt reason with the canonical decision", async () => {

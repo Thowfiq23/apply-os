@@ -8,11 +8,13 @@ from fastapi import APIRouter, status
 
 from apply_os.agent.hitl import HitlReason, HitlResolution
 from apply_os.agent.service import ApplicationRunNotFoundError
+from apply_os.db.application_repo import utc_day_start
 from apply_os.domain.models import (
     ApplyErrorCode,
     JobRecordModel,
     JobStatus,
     QAMemoryModel,
+    RunMode,
     TrackScope,
 )
 from apply_os.scheduler.worker import JobExecutionOutcome
@@ -31,7 +33,9 @@ __all__ = ["router"]
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 
-_HITL_STATUSES = frozenset({JobStatus.NEEDS_HITL, JobStatus.NEEDS_MANUAL_FINISH})
+_HITL_STATUSES = frozenset(
+    {JobStatus.NEEDS_HITL, JobStatus.NEEDS_MANUAL_FINISH, JobStatus.PAUSED_QUOTA}
+)
 
 
 def _validation_error(detail: str) -> ApiError:
@@ -67,6 +71,18 @@ def _count_submit(container: ApiContainer, outcome: JobExecutionOutcome) -> None
         container.agent.daily_submits_used += 1
 
 
+def _daily_cap_error() -> ApiError:
+    return ApiError(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        error_code=ApplyErrorCode.ATS_RATE_LIMITED,
+        detail="daily application cap reached; wait for the next UTC day",
+    )
+
+
+async def _persisted_daily_submits(container: ApiContainer) -> int:
+    return await container.applications.count_applied_since(utc_day_start(container.clock()))
+
+
 @router.get("/status", response_model=AgentStatusResponse)
 async def agent_status(container: ContainerDep) -> AgentStatusResponse:
     """Return scheduler state, active mode, quota usage, and submit counters."""
@@ -75,7 +91,7 @@ async def agent_status(container: ContainerDep) -> AgentStatusResponse:
         run_mode=container.agent.run_mode,
         active_job_id=container.agent.active_job_id,
         quota_summary=await _quota_summary(container),
-        daily_submits_used=container.agent.daily_submits_used,
+        daily_submits_used=await _persisted_daily_submits(container),
         daily_submits_cap=container.daily_submits_cap,
     )
 
@@ -110,6 +126,10 @@ async def run_job_now(job_id: UUID, container: ContainerDep) -> JobExecutionOutc
             error_code=ApplyErrorCode.CRITIC_VALIDATION_FAILED,
             detail="job not found",
         )
+    if container.agent.run_mode is RunMode.AUTO_SUBMIT:
+        used = await _persisted_daily_submits(container)
+        if used >= container.daily_submits_cap:
+            raise _daily_cap_error()
     container.agent.active_job_id = job_id
     try:
         outcome = await container.run_service.execute_job(
@@ -137,7 +157,11 @@ def _resolution_for_job(job: JobRecordModel, payload: HitlResumeRequest) -> Hitl
             return HitlResolution(reason=HitlReason.OTP, completed=False)
         if payload.otp_code is None:
             raise _validation_error("otp_code is required to complete this HITL pause")
-        return HitlResolution(reason=HitlReason.OTP, completed=True)
+        return HitlResolution(
+            reason=HitlReason.OTP,
+            completed=True,
+            otp_code=payload.otp_code,
+        )
 
     if error_code is ApplyErrorCode.CAPTCHA_HITL_REQUIRED:
         if payload.decision == "abort":
@@ -181,15 +205,20 @@ async def _persist_approved_answers(
     for edited in payload.edited_answers:
         if not edited.save_to_qa_memory:
             continue
+        canonical_question = (
+            edited.field_label.strip()
+            if edited.field_label is not None and edited.field_label.strip()
+            else edited.field_id
+        )
         scope = edited.track_scope if edited.track_scope is not None else TrackScope.ALL
         memories = await container.vault.list_qa_memory()
         existing = next(
-            (memory for memory in memories if memory.canonical_question == edited.field_id),
+            (memory for memory in memories if memory.canonical_question == canonical_question),
             None,
         )
         if existing is None:
             memory = QAMemoryModel(
-                canonical_question=edited.field_id,
+                canonical_question=canonical_question,
                 answer_text=edited.answer,
                 question_category="edited_answer",
                 track_scope=scope,
@@ -226,6 +255,16 @@ async def resume_job(
         )
     if job.status not in _HITL_STATUSES:
         raise _validation_error("job is not paused for human review")
+    if job.status is JobStatus.PAUSED_QUOTA:
+        raise ApiError(
+            status_code=status.HTTP_409_CONFLICT,
+            error_code=ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED,
+            detail="quota-paused runs resume automatically after the next provider reset",
+        )
+    if container.agent.run_mode is RunMode.AUTO_SUBMIT:
+        used = await _persisted_daily_submits(container)
+        if used >= container.daily_submits_cap:
+            raise _daily_cap_error()
 
     resolution = _resolution_for_job(job, payload)
     container.agent.active_job_id = job_id

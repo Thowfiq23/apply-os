@@ -43,6 +43,7 @@ from .deps import (
     JobSortField,
     SchedulerManagerController,
 )
+from .errors import DuplicateJobError
 from .sse import EventBus
 
 if TYPE_CHECKING:
@@ -286,6 +287,8 @@ class InMemoryJobApiStore:
             },
             deep=True,
         )
+        if any(existing.external_hash == created.external_hash for existing in self._jobs.values()):
+            raise DuplicateJobError("job with this external_hash already exists")
         self._jobs[created.id] = created
         return created.model_copy(deep=True)
 

@@ -377,6 +377,7 @@ class PlannedFieldFill(StrictModel):
 
 class QATranscriptEntry(StrictModel):
     field_label: str
+    field_id: str | None = None
     tier_used: int = Field(ge=0, le=2)
     retrieved_chunk_ids: list[UUIDValue]
     answer: str

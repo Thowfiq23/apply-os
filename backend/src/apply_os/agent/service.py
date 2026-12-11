@@ -116,6 +116,7 @@ class ApplicationRunService:
             apply_url=job.apply_url,
             domain_tag=job.domain_tag,
             apply_deadline=job.apply_deadline,
+            jd_text=job.jd_text,
         )
         logger.info(
             "application_run_started",
@@ -174,7 +175,33 @@ class ApplicationRunService:
     ) -> JobExecutionOutcome:
         if result.interrupt is not None:
             return await self._pause(job, result, started_at)
+        if bool(result.state.get("quota_paused", False)):
+            return await self._park_quota(job, result, started_at)
         return await self._complete(job, result, started_at)
+
+    async def _park_quota(
+        self,
+        job: JobRecordModel,
+        result: AgentRunResult,
+        started_at: datetime,
+    ) -> JobExecutionOutcome:
+        """Park a quota-blocked run without writing a failed application audit row."""
+        now = self._clock()
+        outcome = JobExecutionOutcome(
+            status=JobStatus.PAUSED_QUOTA,
+            error_code=ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED,
+            langgraph_thread_id=str(result.state.get("thread_id", "")) or job.langgraph_thread_id,
+            resume_track_used=self._resume_track(result.state),
+            resume_variant_hash=self._variant_hash(result.state),
+        )
+        await self._transition(job, outcome, now)
+        logger.info(
+            "application_run_quota_paused",
+            job_id=str(job.id),
+            status=outcome.status.value,
+            duration_ms=_elapsed_ms(started_at, now),
+        )
+        return outcome
 
     async def _pause(
         self,

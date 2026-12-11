@@ -95,6 +95,22 @@ def test_bachelors_path_and_preferred_advanced_degrees_pass(jd_text: str) -> Non
 @pytest.mark.parametrize(
     "jd_text",
     [
+        "Master's degree required, bachelor's degree preferred.",
+        "PhD preferred; Master's degree required in Computer Science.",
+        "Bachelor's degree accepted for some roles; Master's degree required for this role.",
+    ],
+)
+def test_mandatory_advanced_degree_is_not_waived_by_another_clause(jd_text: str) -> None:
+    result = _evaluate(jd_text)
+
+    assert result.passed is False
+    assert result.error_code is ApplyErrorCode.HARD_FILTER_DISQUALIFIED
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "jd_text",
+    [
         "3+ years of production experience required.",
         "Minimum 3 years of backend experience.",
         "Requires at least 3 years of experience.",

@@ -152,7 +152,6 @@ def _canonical_country(value: str) -> str | None:
 
 
 _LABEL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("requires_sponsorship", re.compile(r"\bsponsor")),
     (
         "work_authorization",
         re.compile(
@@ -161,6 +160,7 @@ _LABEL_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"eligib(?:le|ility)\s+to\s+work|right\s+to\s+work"
         ),
     ),
+    ("requires_sponsorship", re.compile(r"\bsponsor")),
     (
         "available_for_full_time_now",
         re.compile(

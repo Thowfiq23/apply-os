@@ -27,10 +27,12 @@ export function ProfileEditor({
   vault,
   onSave,
   busy = false,
+  creating = false,
 }: {
   vault: VaultResponse;
   onSave: (payload: VaultUpdateRequest) => Promise<void>;
   busy?: boolean | undefined;
+  creating?: boolean | undefined;
 }) {
   const [fullName, setFullName] = useState(vault.full_name);
   const [email, setEmail] = useState(vault.email);
@@ -80,6 +82,13 @@ export function ProfileEditor({
   }
 
   const disabled = busy || saving;
+  const submitLabel = creating
+    ? saving
+      ? "Creating vault…"
+      : "Create Knowledge Vault"
+    : saving
+      ? "Saving vault…"
+      : "Save vault";
 
   return (
     <form onSubmit={(event) => void handleSubmit(event)} className="space-y-6">
@@ -95,6 +104,7 @@ export function ProfileEditor({
               id="vault-full-name"
               className={inputClass}
               value={fullName}
+              required={creating}
               onChange={(event) => setFullName(event.target.value)}
             />
           </Field>
@@ -104,6 +114,7 @@ export function ProfileEditor({
               type="email"
               className={inputClass}
               value={email}
+              required={creating}
               onChange={(event) => setEmail(event.target.value)}
             />
           </Field>
@@ -150,20 +161,34 @@ export function ProfileEditor({
           <Field
             label="Legal degree title"
             htmlFor="vault-degree-title"
-            hint="Immutable here: the resume compiler always prints this verbatim."
+            hint={
+              creating
+                ? "Enter the exact legal title; the resume compiler will print it verbatim."
+                : "Immutable here: the resume compiler always prints this verbatim."
+            }
           >
             <div className="relative">
               <input
                 id="vault-degree-title"
-                className={cn(inputClass, "cursor-not-allowed pr-9 text-cyan-100")}
+                className={cn(
+                  inputClass,
+                  "text-cyan-100",
+                  creating ? "" : "cursor-not-allowed pr-9",
+                )}
                 value={profile.degree_legal_title}
-                readOnly
-                aria-readonly="true"
+                readOnly={!creating}
+                aria-readonly={!creating}
+                required={creating}
+                onChange={(event) =>
+                  patchProfile({ degree_legal_title: event.target.value })
+                }
               />
-              <Lock
-                className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-cyan-300/70"
-                aria-hidden="true"
-              />
+              {creating ? null : (
+                <Lock
+                  className="pointer-events-none absolute right-3 top-2.5 h-4 w-4 text-cyan-300/70"
+                  aria-hidden="true"
+                />
+              )}
             </div>
           </Field>
           <Field label="Degree level" htmlFor="vault-degree-level">
@@ -309,7 +334,7 @@ export function ProfileEditor({
       <div className="flex justify-end border-t border-white/5 pt-4">
         <button type="submit" className={primaryButtonClass} disabled={disabled}>
           <Save className="h-4 w-4" aria-hidden="true" />
-          {saving ? "Saving vault…" : "Save vault"}
+          {submitLabel}
         </button>
       </div>
     </form>

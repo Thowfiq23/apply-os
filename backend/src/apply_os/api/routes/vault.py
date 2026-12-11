@@ -18,6 +18,7 @@ from apply_os.domain.models import (
     ResumeTrack,
     TrackScope,
 )
+from apply_os.domain.vault_defaults import build_initial_vault
 from apply_os.resume.compiler import TypstCompileError
 from apply_os.resume.selector import select_resume_plan
 
@@ -59,20 +60,15 @@ async def get_vault(container: ContainerDep) -> VaultResponse:
 
 @router.put("", response_model=VaultResponse)
 async def update_vault(payload: VaultUpdateRequest, container: ContainerDep) -> VaultResponse:
-    """Patch validated vault identity/profile/preferences fields."""
+    """Create the first vault, or patch validated identity/profile/preferences fields."""
     vault = await container.vault.get_vault()
-    if vault is None:
-        raise ApiError(
-            status_code=status.HTTP_404_NOT_FOUND,
-            error_code=ApplyErrorCode.CRITIC_VALIDATION_FAILED,
-            detail="knowledge vault is not configured",
-        )
+    base = vault if vault is not None else build_initial_vault()
     updates = {
         name: getattr(payload, name)
         for name in payload.model_fields_set
         if getattr(payload, name) is not None
     }
-    updated = vault.model_copy(update=updates, deep=True)
+    updated = base.model_copy(update=updates, deep=True)
     stored = await container.vault.upsert_vault(updated)
     return VaultResponse.from_vault(stored, active_chunk_count=await _active_chunk_count(container))
 

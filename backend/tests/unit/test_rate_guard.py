@@ -58,6 +58,39 @@ def test_jitter_is_deterministic_for_the_same_seed() -> None:
     assert first == second
 
 
+def test_settings_bounds_override_standard_jitter() -> None:
+    seconds = compute_cooldown_seconds(
+        AtsProvider.GREENHOUSE,
+        0,
+        random.Random(7),
+        min_cooldown_seconds=200,
+        max_cooldown_seconds=200,
+    )
+
+    assert seconds == pytest.approx(200.0)
+
+
+def test_settings_bounds_never_shrink_the_enterprise_floor() -> None:
+    seconds = compute_cooldown_seconds(
+        AtsProvider.WORKDAY,
+        0,
+        random.Random(7),
+        min_cooldown_seconds=10,
+        max_cooldown_seconds=20,
+    )
+
+    assert 120.0 <= seconds <= 300.0
+
+
+def test_guard_rejects_inverted_cooldown_bounds() -> None:
+    with pytest.raises(ValueError):
+        AtsRateLimitGuard(
+            InMemoryAtsRateLimitStore(),
+            min_cooldown_seconds=30,
+            max_cooldown_seconds=10,
+        )
+
+
 @pytest.mark.unit
 @pytest.mark.parametrize(("failures", "base"), [(1, 360.0), (2, 720.0), (3, 1440.0)])
 def test_consecutive_429s_apply_exponential_backoff(failures: int, base: float) -> None:

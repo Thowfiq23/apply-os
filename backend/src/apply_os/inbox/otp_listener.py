@@ -301,6 +301,13 @@ class ImapOtpListener:
             clock=clock,
         )
 
+    async def fetch_otp(self) -> str | None:
+        """Return one fresh code for immediate browser fill; never log the value."""
+        match = await self.wait_for_otp()
+        if match is None:
+            return None
+        return match.code.get_secret_value()
+
     async def wait_for_otp(self) -> OtpMatch | None:
         now = _as_utc(self._clock())
         since = now - timedelta(seconds=self._max_age_seconds)

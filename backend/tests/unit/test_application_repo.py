@@ -12,6 +12,7 @@ from apply_os.db.application_repo import (
     ApplicationOutcome,
     ApplicationRunRecord,
     InMemoryApplicationLogStore,
+    utc_day_start,
 )
 from apply_os.domain.models import (
     ApplyErrorCode,
@@ -124,6 +125,28 @@ async def test_in_memory_application_log_store_filters_by_job() -> None:
 
     assert len(rows) == 1
     assert rows[0].job_id == kept_job
+
+
+async def test_count_applied_since_only_counts_in_window_applied_rows() -> None:
+    store = InMemoryApplicationLogStore()
+    applied = _record(uuid4(), outcome=ApplicationOutcome.APPLIED)
+    earlier = _record(uuid4(), outcome=ApplicationOutcome.APPLIED).model_copy(
+        update={"id": uuid4(), "applied_at": datetime(2025, 12, 31, tzinfo=UTC)}
+    )
+    dry_run = _record(uuid4())
+    await store.record_run(applied)
+    await store.record_run(earlier)
+    await store.record_run(dry_run)
+
+    count = await store.count_applied_since(datetime(2026, 1, 1, tzinfo=UTC))
+
+    assert count == 1
+
+
+def test_utc_day_start_normalizes_to_utc_midnight() -> None:
+    moment = datetime(2026, 1, 1, 23, 59, 59, tzinfo=UTC)
+
+    assert utc_day_start(moment) == datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def test_record_rejects_invalid_error_shape() -> None:

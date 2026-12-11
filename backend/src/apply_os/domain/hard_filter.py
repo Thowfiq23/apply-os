@@ -56,6 +56,7 @@ _PREFERRED_RE = re.compile(
     re.IGNORECASE,
 )
 _MANDATORY_RE = re.compile(r"\b(?:required|mandatory|only|must|minimum)\b", re.IGNORECASE)
+_CLAUSE_SEPARATOR_RE = re.compile(r"[,;:\n.!?]")
 
 _YOE_RANGE_RE = re.compile(
     r"(?<![\d.])(\d{1,2})\s*(?:-|\u2013|\u2014|to)\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b",
@@ -180,8 +181,7 @@ def _has_non_computing_only_requirement(text: str) -> bool:
 
 def _has_mandatory_advanced_degree(text: str, rejected_patterns: list[str]) -> bool:
     for match in _ADVANCED_LOCK_RE.finditer(text):
-        sentence = _sentence_for(text, match.start())
-        if _PREFERRED_RE.search(sentence) or _BACHELOR_PATH_RE.search(sentence):
+        if _advanced_requirement_is_waived(text, match.start(), match.end()):
             continue
         return True
 
@@ -191,11 +191,40 @@ def _has_mandatory_advanced_degree(text: str, rejected_patterns: list[str]) -> b
         except re.error:
             pattern = re.compile(re.escape(raw_pattern), re.IGNORECASE)
         for match in pattern.finditer(text):
-            sentence = _sentence_for(text, match.start())
-            if _PREFERRED_RE.search(sentence) or _BACHELOR_PATH_RE.search(sentence):
+            if _advanced_requirement_is_waived(text, match.start(), match.end()):
                 continue
-            if _MANDATORY_RE.search(sentence) or _MANDATORY_RE.search(raw_pattern):
+            if _MANDATORY_RE.search(_clause_for(text, match.start())) or _MANDATORY_RE.search(
+                raw_pattern
+            ):
                 return True
+    return False
+
+
+def _clause_for(text: str, index: int) -> str:
+    """Return the comma/semicolon/sentence clause containing ``index``."""
+    start = 0
+    for separator in _CLAUSE_SEPARATOR_RE.finditer(text, 0, index):
+        start = separator.end()
+    end_match = _CLAUSE_SEPARATOR_RE.search(text, index)
+    end = end_match.start() if end_match is not None else len(text)
+    return text[start:end]
+
+
+def _advanced_requirement_is_waived(text: str, start: int, end: int) -> bool:
+    """True only when this requirement itself is optional or accepts a bachelor's path.
+
+    A nearby ``preferred`` or ``bachelor's`` mention in another clause must not
+    waive a mandatory master's/PhD requirement.
+    """
+    if _PREFERRED_RE.search(_clause_for(text, start)):
+        return True
+    if _BACHELOR_PATH_RE.search(_clause_for(text, start)):
+        return True
+    tail = text[end : end + 160]
+    for clause in _SENTENCE_BOUNDARY_RE.split(tail)[:2]:
+        stripped = clause.strip()
+        if re.match(r"^,?\s*or\b", stripped) and _BACHELOR_PATH_RE.search(stripped):
+            return True
     return False
 
 

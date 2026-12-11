@@ -92,6 +92,16 @@ async def test_agent_status_reports_scheduler_mode_quota_and_cap() -> None:
     ]
 
 
+async def test_agent_status_initial_mode_comes_from_configured_default() -> None:
+    settings = Settings(_env_file=None, default_run_mode=RunMode.CO_PILOT)
+    harness = await build_api_harness(settings=settings)
+    async with api_client(harness) as client:
+        response = await client.get("/api/v1/agent/status")
+
+    assert response.status_code == 200
+    assert response.json()["run_mode"] == RunMode.CO_PILOT.value
+
+
 async def test_agent_control_starts_pauses_and_switches_mode() -> None:
     harness = await build_api_harness()
     async with api_client(harness) as client:
@@ -349,6 +359,74 @@ async def test_resume_only_accepts_paused_jobs() -> None:
     assert harness.run_controller.calls == []
 
 
+async def test_resume_rejects_quota_paused_jobs() -> None:
+    job = _paused_job(
+        ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED,
+        status=JobStatus.PAUSED_QUOTA,
+        external_hash="b" * 64,
+    )
+    harness = await build_api_harness(jobs=[job])
+    async with api_client(harness) as client:
+        response = await client.post(
+            f"/api/v1/agent/jobs/{job.id}/resume",
+            json={"decision": "approve"},
+        )
+
+    _assert_error(response, 409, ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED)
+    assert harness.run_controller.calls == []
+
+
+async def test_agent_status_counts_persisted_applied_runs_only() -> None:
+    job = make_job(status=JobStatus.APPLIED, external_hash="c" * 64)
+    harness = await build_api_harness(
+        jobs=[job],
+        runs=[
+            make_run_record(job.id, outcome="applied", applied_at=NOW),
+            make_run_record(job.id, outcome="dry_run_passed", applied_at=NOW),
+        ],
+    )
+    async with api_client(harness) as client:
+        response = await client.get("/api/v1/agent/status")
+
+    assert response.status_code == 200
+    assert response.json()["daily_submits_used"] == 1
+
+
+async def test_auto_submit_run_now_honors_the_persisted_daily_cap() -> None:
+    job = make_job(status=JobStatus.QUEUED, external_hash="d" * 64)
+    settings = Settings(_env_file=None, max_daily_applications=1)
+    harness = await build_api_harness(
+        jobs=[job],
+        runs=[make_run_record(job.id, outcome="applied", applied_at=NOW)],
+        settings=settings,
+    )
+    harness.agent.run_mode = RunMode.AUTO_SUBMIT
+    async with api_client(harness) as client:
+        response = await client.post(f"/api/v1/agent/jobs/{job.id}/run")
+
+    _assert_error(response, 429, ApplyErrorCode.ATS_RATE_LIMITED)
+    assert harness.run_controller.calls == []
+
+
+async def test_auto_submit_resume_honors_the_persisted_daily_cap() -> None:
+    job = _paused_job(external_hash="e" * 64)
+    settings = Settings(_env_file=None, max_daily_applications=1)
+    harness = await build_api_harness(
+        jobs=[job],
+        runs=[make_run_record(job.id, outcome="applied", applied_at=NOW)],
+        settings=settings,
+    )
+    harness.agent.run_mode = RunMode.AUTO_SUBMIT
+    async with api_client(harness) as client:
+        response = await client.post(
+            f"/api/v1/agent/jobs/{job.id}/resume",
+            json={"decision": "approve"},
+        )
+
+    _assert_error(response, 429, ApplyErrorCode.ATS_RATE_LIMITED)
+    assert harness.run_controller.calls == []
+
+
 async def test_resume_unknown_job_returns_404() -> None:
     harness = await build_api_harness()
     async with api_client(harness) as client:
@@ -371,6 +449,7 @@ async def test_resume_persists_only_approved_edited_answers_to_qa_memory() -> No
                 "edited_answers": [
                     {
                         "field_id": "q_why_us",
+                        "field_label": "Why do you want to work here?",
                         "answer": "Saved answer.",
                         "save_to_qa_memory": True,
                         "track_scope": "swe_backend",
@@ -391,7 +470,7 @@ async def test_resume_persists_only_approved_edited_answers_to_qa_memory() -> No
     assert response.status_code == 200
     memories = stored.json()
     assert len(memories) == 1
-    assert memories[0]["canonical_question"] == "q_why_us"
+    assert memories[0]["canonical_question"] == "Why do you want to work here?"
     assert memories[0]["answer_text"] == "Saved answer."
     assert memories[0]["track_scope"] == TrackScope.SWE_BACKEND.value
     assert memories[0]["approved_by_user"] is True

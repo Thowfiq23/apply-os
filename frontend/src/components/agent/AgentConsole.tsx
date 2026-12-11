@@ -264,6 +264,7 @@ export function AgentConsole() {
       payload: {
         question: "Operator opened this interrupt from the live console.",
         last_error_code: job.last_error_code ?? "CO_PILOT_SUBMIT_APPROVAL",
+        auto_resume: job.status === "paused_quota",
       },
     });
   }

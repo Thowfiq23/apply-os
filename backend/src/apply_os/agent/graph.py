@@ -63,6 +63,7 @@ from apply_os.domain.tier0_mapper import (
     normalize_text,
     parse_boolean,
 )
+from apply_os.inbox.otp_listener import OtpListenerError
 from apply_os.llm.router import LLMRequest, QuotaExhaustedError, TaskTier
 
 if TYPE_CHECKING:
@@ -196,6 +197,19 @@ def _challenge_completed(response: object) -> bool:
             if response.get(key) is True:
                 return True
     return False
+
+
+def _otp_code(response: object) -> str | None:
+    """Return an operator-supplied OTP without ever logging the value."""
+    if not isinstance(response, dict):
+        return None
+    value = response.get("otp_code")
+    if not isinstance(value, str):
+        return None
+    code = value.strip()
+    if not code.isdigit() or not 4 <= len(code) <= 10:
+        return None
+    return code
 
 
 def _approved(response: object) -> bool:
@@ -368,22 +382,139 @@ def _report_violations(report: CriticReport) -> list[dict[str, str | None]]:
     ]
 
 
-def _replace_low_confidence(
+def _low_confidence_drafts(
     transcript: list[QATranscriptEntry],
-    answers: dict[str, str],
-) -> list[QATranscriptEntry]:
-    normalized = {normalize_text(key): value for key, value in answers.items()}
-    replaced: list[QATranscriptEntry] = []
+    controls: list[ObservedControl],
+) -> list[dict[str, str]]:
+    """Return one auditable draft row per low-confidence free-text answer."""
+    field_id_by_label = {
+        normalize_text(control.label): control.field_id
+        for control in controls
+        if control.label.strip()
+    }
+    drafts: list[dict[str, str]] = []
+    seen: set[str] = set()
     for entry in transcript:
         if entry.confidence >= _LOW_CONFIDENCE_THRESHOLD:
-            replaced.append(entry)
             continue
-        answer = normalized.get(normalize_text(entry.field_label))
+        field_id = entry.field_id or field_id_by_label.get(normalize_text(entry.field_label), "")
+        key = field_id or normalize_text(entry.field_label)
+        if key in seen:
+            continue
+        seen.add(key)
+        drafts.append(
+            {
+                "field_id": field_id or entry.field_label,
+                "field_label": entry.field_label,
+                "draft_answer": entry.answer,
+            }
+        )
+    return drafts
+
+
+def _replace_low_confidence(
+    transcript: list[QATranscriptEntry],
+    planned: list[PlannedFieldFill],
+    answers: dict[str, str],
+    controls: list[ObservedControl],
+) -> tuple[list[QATranscriptEntry], list[PlannedFieldFill]]:
+    """Apply operator answers by field id or label to transcript and planned fills."""
+    normalized = {normalize_text(key): value for key, value in answers.items()}
+    field_id_by_label = {
+        normalize_text(control.label): control.field_id
+        for control in controls
+        if control.label.strip()
+    }
+    replacements: dict[str, str] = {}
+    replaced: list[QATranscriptEntry] = []
+    for entry in transcript:
+        answer = answers.get(entry.field_id) if entry.field_id else None
+        if answer is None and entry.field_id is not None:
+            answer = normalized.get(normalize_text(entry.field_id))
         if answer is None:
+            answer = normalized.get(normalize_text(entry.field_label))
+        if entry.confidence >= _LOW_CONFIDENCE_THRESHOLD or answer is None:
             replaced.append(entry)
             continue
-        replaced.append(entry.model_copy(update={"answer": answer, "confidence": 1.0}))
-    return replaced
+        field_id = entry.field_id or field_id_by_label.get(normalize_text(entry.field_label))
+        if field_id:
+            replacements[field_id] = answer
+        replacements[normalize_text(entry.field_label)] = answer
+        replaced.append(
+            entry.model_copy(
+                update={
+                    "answer": answer,
+                    "confidence": 1.0,
+                    "field_id": field_id or entry.field_id,
+                }
+            )
+        )
+
+    updated_planned: list[PlannedFieldFill] = []
+    for fill in planned:
+        answer = replacements.get(fill.field_id)
+        if answer is None:
+            updated_planned.append(fill)
+            continue
+        updated_planned.append(
+            fill.model_copy(
+                update={
+                    "value": answer,
+                    "confidence": 1.0,
+                    "tier_used": 0,
+                    "source": "user:low_confidence_edit",
+                }
+            )
+        )
+    return replaced, updated_planned
+
+
+def _approve_low_confidence(
+    transcript: list[QATranscriptEntry],
+    planned: list[PlannedFieldFill],
+    controls: list[ObservedControl],
+) -> tuple[list[QATranscriptEntry], list[PlannedFieldFill]]:
+    """Promote human-approved drafts to full confidence without forcing edits."""
+    field_id_by_label = {
+        normalize_text(control.label): control.field_id
+        for control in controls
+        if control.label.strip()
+    }
+    approved_ids: set[str] = set()
+    approved_labels: set[str] = set()
+    approved_transcript: list[QATranscriptEntry] = []
+    for entry in transcript:
+        if entry.confidence >= _LOW_CONFIDENCE_THRESHOLD:
+            approved_transcript.append(entry)
+            continue
+        field_id = entry.field_id or field_id_by_label.get(normalize_text(entry.field_label), "")
+        if field_id:
+            approved_ids.add(field_id)
+        approved_labels.add(normalize_text(entry.field_label))
+        approved_transcript.append(
+            entry.model_copy(
+                update={
+                    "confidence": 1.0,
+                    "field_id": field_id or entry.field_id,
+                }
+            )
+        )
+
+    approved_planned: list[PlannedFieldFill] = []
+    for fill in planned:
+        if fill.field_id in approved_ids or normalize_text(fill.field_id) in approved_labels:
+            approved_planned.append(
+                fill.model_copy(
+                    update={
+                        "confidence": 1.0,
+                        "tier_used": 0,
+                        "source": "user:low_confidence_approved",
+                    }
+                )
+            )
+        else:
+            approved_planned.append(fill)
+    return approved_transcript, approved_planned
 
 
 def _write_bytes(path: Path, payload: bytes) -> None:
@@ -411,6 +542,21 @@ class _ApplicationNodes:
 
     def _now(self) -> datetime:
         return self._runtime.clock()
+
+    async def _fetch_otp(self, state: ApplicationState) -> str | None:
+        provider = self._runtime.otp_provider
+        if provider is None:
+            return None
+        try:
+            return await provider.fetch_otp()
+        except OtpListenerError as exc:
+            logger.warning(
+                "agent_otp_fetch_failed",
+                run_id=state.get("run_id"),
+                job_id=state.get("job_id"),
+                error_code=exc.error_code.value,
+            )
+            return None
 
     def _node_at(self) -> str:
         return self._now().isoformat()
@@ -466,12 +612,34 @@ class _ApplicationNodes:
             quota_available = False
         emergency = not quota_available
 
+        if not quota_available and not critical:
+            audit = _audit_entries(
+                state,
+                "preflight_and_tailor",
+                at,
+                outcome="quota_ceiling_paused",
+            )
+            self._log(
+                state,
+                "preflight_and_tailor",
+                error_code=ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED.value,
+            )
+            return {
+                "emergency_deterministic": True,
+                "quota_paused": True,
+                "hitl_reason": "QUOTA_PAUSED",
+                "error_code": ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED.value,
+                "needs_loop": False,
+                "audit": audit,
+            }
+
         track = ResumeTrack(str(state.get("resume_track", ResumeTrack.SWE_BACKEND.value)))
         artifact = await self._runtime.resume_service.tailor(
             vault=self._runtime.vault,
             track=track,
             chunks=self._runtime.chunks,
             output_dir=self._runtime.artifact_dir,
+            jd_text=str(state.get("jd_text", "")),
         )
         if artifact.resume_track is not track:
             audit = _audit_entries(
@@ -535,7 +703,8 @@ class _ApplicationNodes:
 
     async def observe_and_prune(self, state: ApplicationState) -> dict[str, Any]:
         at = self._node_at()
-        snapshot = await self._actions().observe(guard=False)
+        actions = self._actions()
+        snapshot = await actions.observe(guard=False)
         controls = _controls(snapshot)
         cleared = list(state.get("cleared_challenges", []))
         blockers = list(state.get("hitl_blockers", []))
@@ -545,6 +714,30 @@ class _ApplicationNodes:
         for challenge in _challenges_in_snapshot(snapshot):
             if challenge.value in cleared:
                 continue
+            if challenge is HumanChallenge.OTP:
+                auto_code = await self._fetch_otp(state)
+                otp_control = next(
+                    (control for control in controls if _looks_like_otp_field(control)),
+                    None,
+                )
+                if auto_code is not None and otp_control is not None:
+                    try:
+                        await actions.fill_text(otp_control.field_id, auto_code, guard=False)
+                    except BrowserActionError as exc:
+                        logger.warning(
+                            "agent_otp_fill_failed",
+                            run_id=state.get("run_id"),
+                            job_id=state.get("job_id"),
+                            error_code=exc.error_code.value,
+                        )
+                    else:
+                        cleared = _append_unique(cleared, challenge.value)
+                        logger.info(
+                            "agent_otp_auto_filled",
+                            run_id=state.get("run_id"),
+                            job_id=state.get("job_id"),
+                        )
+                        continue
             response = interrupt(
                 {
                     "reason": (
@@ -559,7 +752,26 @@ class _ApplicationNodes:
                     "step_indicator": snapshot.step_indicator,
                 }
             )
-            if _challenge_completed(response):
+            resumed_code = _otp_code(response) if challenge is HumanChallenge.OTP else None
+            if resumed_code is not None:
+                otp_control = next(
+                    (control for control in controls if _looks_like_otp_field(control)),
+                    None,
+                )
+                if otp_control is None:
+                    resumed_code = None
+                else:
+                    try:
+                        await actions.fill_text(otp_control.field_id, resumed_code, guard=False)
+                    except BrowserActionError as exc:
+                        logger.warning(
+                            "agent_otp_fill_failed",
+                            run_id=state.get("run_id"),
+                            job_id=state.get("job_id"),
+                            error_code=exc.error_code.value,
+                        )
+                        resumed_code = None
+            if _challenge_completed(response) or resumed_code is not None:
                 cleared = _append_unique(cleared, challenge.value)
                 logger.info(
                     "agent_hitl_resolved",
@@ -750,6 +962,7 @@ class _ApplicationNodes:
             transcript.append(
                 QATranscriptEntry(
                     field_label=field.label,
+                    field_id=field.field_id,
                     tier_used=1,
                     retrieved_chunk_ids=list(match.cited_chunk_ids),
                     answer=match.answer_text,
@@ -889,6 +1102,7 @@ class _ApplicationNodes:
                     "positioning_hint": hint,
                     "hitl_blockers": blockers,
                     "hitl_reason": HitlReason.QUOTA_EXHAUSTED_MANUAL_FINISH.value,
+                    "error_code": ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED.value,
                     "needs_loop": False,
                     "audit": audit,
                 }
@@ -962,6 +1176,7 @@ class _ApplicationNodes:
                             "positioning_hint": hint,
                             "hitl_blockers": blockers,
                             "hitl_reason": HitlReason.QUOTA_EXHAUSTED_MANUAL_FINISH.value,
+                            "error_code": ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED.value,
                             "total_tokens_used": total_tokens,
                             "llm_calls": llm_calls,
                             "needs_loop": False,
@@ -1011,6 +1226,7 @@ class _ApplicationNodes:
             transcript.append(
                 QATranscriptEntry(
                     field_label=question.label,
+                    field_id=question.field_id,
                     tier_used=2,
                     retrieved_chunk_ids=list(answer.cited_chunk_ids),
                     answer=answer.answer,
@@ -1092,22 +1308,29 @@ class _ApplicationNodes:
             if violation.code is ApplyErrorCode.LOW_CONFIDENCE_HITL_REQUIRED
         ]
         if low_confidence:
+            drafts = _low_confidence_drafts(transcript, controls)
             response = interrupt(
                 {
                     "reason": HitlReason.LOW_CONFIDENCE_REVIEW.value,
                     "violations": _report_violations(report),
                     "run_id": state.get("run_id"),
                     "job_id": state.get("job_id"),
-                    "field_labels": [
-                        violation.field_label
-                        for violation in low_confidence
-                        if violation.field_label is not None
-                    ],
+                    "field_labels": [draft["field_label"] for draft in drafts],
+                    "drafts": drafts,
                 }
             )
             manual = _manual_answers(response)
             if manual:
-                transcript = _replace_low_confidence(transcript, manual)
+                transcript, planned = _replace_low_confidence(transcript, planned, manual, controls)
+                report = _critic(transcript)
+                if report.passed:
+                    error_code = None
+                    hitl_reason = None
+                else:
+                    error_code = ApplyErrorCode.LOW_CONFIDENCE_HITL_REQUIRED.value
+                    hitl_reason = HitlReason.LOW_CONFIDENCE_REVIEW.value
+            elif _approved(response):
+                transcript, planned = _approve_low_confidence(transcript, planned, controls)
                 report = _critic(transcript)
                 if report.passed:
                     error_code = None
@@ -1146,6 +1369,7 @@ class _ApplicationNodes:
         return {
             "critic_report": report.model_dump(mode="json"),
             "qa_transcript": [entry.model_dump(mode="json") for entry in transcript],
+            "planned_fills": [fill.model_dump(mode="json") for fill in planned],
             "hitl_blockers": blockers,
             "hitl_reason": hitl_reason,
             "error_code": error_code,
@@ -1488,8 +1712,6 @@ class _ApplicationNodes:
                         field_id=submit.field_id,
                     )
         else:
-            if run_mode is RunMode.DRY_RUN:
-                dry_run_completed = True
             audit = _append_audit(
                 audit,
                 "act_and_verify",
@@ -1497,6 +1719,8 @@ class _ApplicationNodes:
                 outcome="no_final_submit",
                 step_count=step_count,
             )
+            if error_code is None and run_mode is RunMode.DRY_RUN:
+                error_code = ApplyErrorCode.ATS_SELECTOR_DRIFT.value
 
         screenshot_b64: str | None = None
         try:
@@ -1510,8 +1734,6 @@ class _ApplicationNodes:
         if error_code is not None:
             submitted = False
             needs_loop = False
-            if dry_run_completed:
-                dry_run_completed = True
         else:
             needs_loop = needs_loop and not submitted and step_count < MAX_STEPS
 
@@ -1578,8 +1800,13 @@ class _ApplicationNodes:
                 screenshot_b64 = base64.b64encode(screenshot_bytes).decode("ascii")
 
         artifact_dir = Path(self._runtime.artifact_dir)
+        screenshot_dir = (
+            Path(self._runtime.screenshot_dir)
+            if self._runtime.screenshot_dir is not None
+            else artifact_dir
+        )
         run_id = str(state["run_id"])
-        screenshot_path = artifact_dir / f"{run_id}_final.webp"
+        screenshot_path = screenshot_dir / f"{run_id}_final.webp"
         artifact_path = artifact_dir / f"{run_id}_audit.json"
         if screenshot_bytes:
             await asyncio.to_thread(_write_bytes, screenshot_path, screenshot_bytes)

@@ -112,6 +112,7 @@ async def test_manual_job_detects_provider_and_queues_immediately() -> None:
                 "apply_url": "https://careers.globex.successfactors.eu/job/42",
                 "company": "Globex",
                 "title": "Data Engineer",
+                "jd_text": "Build ETL pipelines with Airflow and dbt.",
                 "domain_tag": "data_engineering",
             },
         )
@@ -124,8 +125,24 @@ async def test_manual_job_detects_provider_and_queues_immediately() -> None:
     assert body["source"] == "manual"
     assert body["hard_filter_passed"] is True
     assert body["domain_tag"] == DomainTag.DATA_ENGINEERING.value
+    assert body["jd_text"] == "Build ETL pipelines with Airflow and dbt."
     assert len(body["external_hash"]) == 64
     assert [job["id"] for job in listed.json()] == [body["id"]]
+
+
+async def test_manual_job_duplicate_company_and_title_returns_typed_409() -> None:
+    harness = await build_api_harness()
+    payload = {
+        "apply_url": "https://example.com/job/1",
+        "company": "Acme",
+        "title": "Backend Engineer",
+    }
+    async with api_client(harness) as client:
+        first = await client.post("/api/v1/jobs/manual", json=payload)
+        second = await client.post("/api/v1/jobs/manual", json=payload)
+
+    assert first.status_code == 201
+    _assert_error(second, 409, ApplyErrorCode.CRITIC_VALIDATION_FAILED)
 
 
 async def test_manual_job_requires_identity_fields() -> None:

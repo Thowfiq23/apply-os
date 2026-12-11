@@ -151,6 +151,7 @@ def _chunks() -> list[ExperienceChunkModel]:
 class _FakeResumeService:
     def __init__(self) -> None:
         self.calls = 0
+        self.jd_texts: list[str] = []
 
     async def tailor(
         self,
@@ -159,8 +160,10 @@ class _FakeResumeService:
         track: ResumeTrack,
         chunks: list[ExperienceChunkModel],
         output_dir: Path,
+        jd_text: str = "",
     ) -> ResumeArtifact:
         self.calls += 1
+        self.jd_texts.append(jd_text)
         digest = hashlib.sha256(f"{track.value}:{vault.full_name}".encode()).hexdigest()
         path = Path(output_dir) / f"{digest[:16]}_{track.value}.pdf"
         await asyncio.to_thread(path.write_bytes, b"%PDF-1.4\nApplyOS offline resume\n")
@@ -198,6 +201,16 @@ class _FakeQuotaProbe:
     async def can_spend(self, *, is_critical: bool = False) -> bool:
         del is_critical
         return self.available
+
+
+class _FakeOtpProvider:
+    def __init__(self, code: str | None) -> None:
+        self.code = code
+        self.calls = 0
+
+    async def fetch_otp(self) -> str | None:
+        self.calls += 1
+        return self.code
 
 
 class _FakeLLM:
@@ -264,19 +277,24 @@ def _runtime(
     qa_cache: _FakeQACache | None = None,
     vault: UserVaultModel | None = None,
     quota_available: bool = True,
+    resume_service: _FakeResumeService | None = None,
+    otp_provider: Any = None,
+    screenshot_dir: Path | None = None,
 ) -> AgentRuntime:
     source = html if html is not None else _fixture_html(html_name)
     resolved_session = session if session is not None else _RecordingSession(source)
     return AgentRuntime(
         vault=vault or _vault(),
         chunks=_chunks(),
-        resume_service=_FakeResumeService(),
+        resume_service=resume_service or _FakeResumeService(),
         qa_cache=qa_cache or _FakeQACache(),
         llm=llm or _FakeLLM(),
         quota_probe=_FakeQuotaProbe(quota_available),
         browser=resolved_session,
         trace_sink=JsonlTraceSink(tmp_path / "trace.jsonl"),
         artifact_dir=tmp_path,
+        screenshot_dir=screenshot_dir,
+        otp_provider=otp_provider,
         clock=_fixed_clock,
     )
 
@@ -288,6 +306,7 @@ def _state(
     apply_url: str = "https://replay.local/greenhouse_standard.html",
     domain_tag: DomainTag = DomainTag.SWE_BACKEND,
     resume_track: ResumeTrack = ResumeTrack.SWE_BACKEND,
+    jd_text: str = "",
 ) -> dict[str, Any]:
     return dict(
         new_application_state(
@@ -299,6 +318,7 @@ def _state(
             apply_url=apply_url,
             domain_tag=domain_tag,
             resume_track=resume_track,
+            jd_text=jd_text,
         )
     )
 
@@ -477,6 +497,96 @@ async def test_low_confidence_interrupt_accepts_replacement_answer(tmp_path: Pat
     assert "#submit_application" in session.clicked
 
 
+async def test_low_confidence_interrupt_lists_every_auditable_draft(tmp_path: Path) -> None:
+    llm = _FakeLLM(
+        CreativeAnswer(
+            angle="Weak",
+            answer="I might be interested in this role.",
+            cited_chunk_ids=[_CHUNK_A],
+            confidence=0.42,
+        )
+    )
+    session = _RecordingSession(_fixture_html("greenhouse_standard.html"))
+    runtime = _runtime(tmp_path, session=session, llm=llm)
+
+    paused = await _agent(runtime).start(_state(run_mode=RunMode.AUTO_SUBMIT))
+
+    assert paused.interrupt is not None
+    assert paused.interrupt["drafts"] == [
+        {
+            "field_id": "#why_join",
+            "field_label": "Why do you want to join?",
+            "draft_answer": "I might be interested in this role.",
+        }
+    ]
+    assert paused.interrupt["field_labels"] == ["Why do you want to join?"]
+    assert "#submit_application" not in session.clicked
+
+
+async def test_low_confidence_approve_promotes_drafts_without_edits(tmp_path: Path) -> None:
+    llm = _FakeLLM(
+        CreativeAnswer(
+            angle="Weak",
+            answer="I might be interested in this role.",
+            cited_chunk_ids=[_CHUNK_A],
+            confidence=0.42,
+        )
+    )
+    session = _RecordingSession(_fixture_html("greenhouse_standard.html"))
+    runtime = _runtime(tmp_path, session=session, llm=llm)
+    agent = _agent(runtime)
+
+    paused = await agent.start(_state(run_mode=RunMode.AUTO_SUBMIT))
+    assert paused.interrupt is not None
+
+    resumed = await agent.resume("thread-1", {"approved": True})
+
+    assert resumed.interrupt is None
+    assert resumed.state["submitted"] is True
+    assert resumed.state["qa_transcript"][0]["confidence"] == 1.0
+    assert resumed.state["qa_transcript"][0]["answer"] == "I might be interested in this role."
+    approved_fill = resumed.state["planned_fills"][-1]
+    assert approved_fill["field_id"] == "#why_join"
+    assert approved_fill["source"] == "user:low_confidence_approved"
+    assert approved_fill["tier_used"] == 0
+    assert "#submit_application" in session.clicked
+
+
+async def test_low_confidence_edit_by_field_id_updates_the_planned_fill(tmp_path: Path) -> None:
+    llm = _FakeLLM(
+        CreativeAnswer(
+            angle="Weak",
+            answer="I might be interested in this role.",
+            cited_chunk_ids=[_CHUNK_A],
+            confidence=0.42,
+        )
+    )
+    session = _RecordingSession(_fixture_html("greenhouse_standard.html"))
+    runtime = _runtime(tmp_path, session=session, llm=llm)
+    agent = _agent(runtime)
+
+    paused = await agent.start(_state(run_mode=RunMode.AUTO_SUBMIT))
+    assert paused.interrupt is not None
+
+    resumed = await agent.resume(
+        "thread-1",
+        {
+            "approved": True,
+            "answers": {"#why_join": "Grounded replacement answer."},
+        },
+    )
+
+    assert resumed.interrupt is None
+    assert resumed.state["submitted"] is True
+    assert resumed.state["qa_transcript"][0]["field_id"] == "#why_join"
+    assert resumed.state["qa_transcript"][0]["answer"] == "Grounded replacement answer."
+    edited_fill = resumed.state["planned_fills"][-1]
+    assert edited_fill["field_id"] == "#why_join"
+    assert edited_fill["value"] == "Grounded replacement answer."
+    assert edited_fill["source"] == "user:low_confidence_edit"
+    assert edited_fill["tier_used"] == 0
+
+
 async def test_optional_dropdowns_never_reach_the_llm(tmp_path: Path) -> None:
     html = """
     <html><head><title>Acme - Application</title></head><body>
@@ -495,6 +605,7 @@ async def test_optional_dropdowns_never_reach_the_llm(tmp_path: Path) -> None:
           <option>LinkedIn</option>
           <option>Referral</option>
         </select>
+        <button id="submit_application" type="submit">Submit application</button>
       </form>
     </body></html>
     """
@@ -527,7 +638,7 @@ async def test_resume_uploads_only_to_the_resume_field(tmp_path: Path) -> None:
         <input id="resume" name="resume" type="file" accept=".pdf" required>
         <label for="cover_letter">Cover Letter</label>
         <input id="cover_letter" name="cover_letter" type="file" accept=".pdf">
-        <button type="submit">Submit application</button>
+        <button id="submit_application" type="submit">Submit application</button>
       </form>
     </body></html>
     """
@@ -540,6 +651,69 @@ async def test_resume_uploads_only_to_the_resume_field(tmp_path: Path) -> None:
     assert result.state["dry_run_completed"] is True
     assert "#resume" in session.uploaded_files
     assert "#cover_letter" not in session.uploaded_files
+
+
+async def test_jd_text_is_passed_to_resume_tailoring(tmp_path: Path) -> None:
+    jd_text = "Build FastAPI services backed by PostgreSQL and automated tests."
+    resume_service = _FakeResumeService()
+    runtime = _runtime(tmp_path, resume_service=resume_service)
+
+    result = await _agent(runtime).start(_state(jd_text=jd_text))
+
+    assert result.interrupt is None
+    assert resume_service.calls == 1
+    assert resume_service.jd_texts == [jd_text]
+
+
+async def test_noncritical_quota_shortfall_parks_without_tailoring(tmp_path: Path) -> None:
+    resume_service = _FakeResumeService()
+    runtime = _runtime(tmp_path, quota_available=False, resume_service=resume_service)
+
+    result = await _agent(runtime).start(_state())
+
+    assert result.interrupt is None
+    assert result.state["quota_paused"] is True
+    assert result.state["error_code"] == ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED.value
+    assert result.state["hitl_reason"] == "QUOTA_PAUSED"
+    assert result.state["submitted"] is False
+    assert resume_service.calls == 0
+
+
+async def test_dry_run_without_a_final_submit_reports_selector_drift(tmp_path: Path) -> None:
+    html = """
+    <html><head><title>Acme - Application</title></head><body>
+      <form>
+        <label for="first_name">First Name *</label>
+        <input id="first_name" name="first_name" type="text" required>
+        <label for="last_name">Last Name *</label>
+        <input id="last_name" name="last_name" type="text" required>
+        <label for="email">Email *</label>
+        <input id="email" name="email" type="email" required>
+      </form>
+    </body></html>
+    """
+    session = _RecordingSession(html)
+    runtime = _runtime(tmp_path, html=html, session=session)
+
+    result = await _agent(runtime).start(_state())
+
+    assert result.interrupt is None
+    assert result.state["dry_run_completed"] is False
+    assert result.state["submitted"] is False
+    assert result.state["error_code"] == ApplyErrorCode.ATS_SELECTOR_DRIFT.value
+
+
+async def test_final_screenshot_uses_the_configured_directory(tmp_path: Path) -> None:
+    screenshot_dir = tmp_path / "screenshots"
+    screenshot_dir.mkdir()
+    runtime = _runtime(tmp_path, screenshot_dir=screenshot_dir)
+
+    result = await _agent(runtime).start(_state())
+
+    assert result.interrupt is None
+    assert (screenshot_dir / "run-1_final.webp").is_file()
+    assert not (tmp_path / "run-1_final.webp").exists()
+    assert (tmp_path / "run-1_audit.json").is_file()
 
 
 async def test_required_password_gate_fails_critic_without_llm(tmp_path: Path) -> None:
@@ -603,6 +777,56 @@ async def test_captcha_then_otp_interrupts_resume_sequentially(tmp_path: Path) -
     assert third.state["hitl_blockers"] == []
     assert "#verificationCode" in third.state["human_owned_field_ids"]
     assert third.state["submitted"] is False
+
+
+async def test_otp_provider_auto_fills_without_a_manual_interrupt(tmp_path: Path) -> None:
+    provider = _FakeOtpProvider("778899")
+    session = _RecordingSession(_fixture_html("workday_captcha_otp.html"))
+    runtime = _runtime(tmp_path, session=session, otp_provider=provider)
+    agent = _agent(runtime)
+
+    with structlog.testing.capture_logs() as logs:
+        first = await agent.start(
+            _state(
+                ats_provider=AtsProvider.WORKDAY,
+                apply_url="https://replay.local/workday_captcha_otp.html",
+            )
+        )
+        assert first.interrupt is not None
+        assert first.interrupt["reason"] == HitlReason.CAPTCHA.value
+
+        second = await agent.resume("thread-1", {"completed": True})
+
+    assert second.interrupt is None
+    assert provider.calls == 1
+    assert "otp" in second.state["cleared_challenges"]
+    rendered = json.dumps(logs, default=str)
+    assert "778899" not in rendered
+
+
+async def test_manual_otp_code_is_filled_and_never_logged(tmp_path: Path) -> None:
+    session = _RecordingSession(_fixture_html("workday_captcha_otp.html"))
+    runtime = _runtime(tmp_path, session=session)
+    agent = _agent(runtime)
+
+    with structlog.testing.capture_logs() as logs:
+        first = await agent.start(
+            _state(
+                ats_provider=AtsProvider.WORKDAY,
+                apply_url="https://replay.local/workday_captcha_otp.html",
+            )
+        )
+        assert first.interrupt is not None
+        second = await agent.resume("thread-1", {"completed": True})
+        assert second.interrupt is not None
+        assert second.interrupt["reason"] == HitlReason.OTP.value
+
+        third = await agent.resume("thread-1", {"otp_code": "246810"})
+
+    assert third.interrupt is None
+    assert "otp" in third.state["cleared_challenges"]
+    rendered = json.dumps(logs, default=str)
+    assert "246810" not in rendered
 
 
 async def test_unresolvable_major_interrupt_resumes_with_user_choice(tmp_path: Path) -> None:

@@ -53,9 +53,15 @@ from apply_os.api.deps import (
     JobSortField,
     SchedulerManagerController,
 )
+from apply_os.api.errors import DuplicateJobError
 from apply_os.api.sse import EventBus, SseEventName
 from apply_os.browser.adapters import BrowserLadderRouter, BrowserSession
-from apply_os.db.application_repo import ApplicationRunRecord, PostgresApplicationLogStore
+from apply_os.config import OtpMode
+from apply_os.db.application_repo import (
+    ApplicationRunRecord,
+    PostgresApplicationLogStore,
+    utc_day_start,
+)
 from apply_os.db.jobs_repo import PostgresJobQueueStore
 from apply_os.db.models import ApplicationLog, JobCatalog
 from apply_os.db.session import build_async_engine, build_session_factory
@@ -82,6 +88,7 @@ from apply_os.domain.models import (
     TrackScope,
     UserVaultModel,
 )
+from apply_os.inbox.otp_listener import ImapOtpListener, OtpListenerError
 from apply_os.llm.quota_ledger import (
     PostgresQuotaStore,
     QuotaBucketState,
@@ -137,7 +144,9 @@ type SessionFactory = async_sessionmaker[AsyncSession]
 type MetricValue = str | int | float | bool | None
 type RunState = Mapping[str, Any]
 
-_HITL_STATUSES = frozenset({JobStatus.NEEDS_HITL, JobStatus.NEEDS_MANUAL_FINISH})
+_HITL_STATUSES = frozenset(
+    {JobStatus.NEEDS_HITL, JobStatus.NEEDS_MANUAL_FINISH, JobStatus.PAUSED_QUOTA}
+)
 _DEFAULT_QUERIES: tuple[str, ...] = ("software engineer",)
 _DEFAULT_JOBSPY_SITES: tuple[str, ...] = ("linkedin", "indeed", "google")
 _WORKER_TICK_SECONDS = 60
@@ -299,7 +308,7 @@ class SessionScopedJobStore:
                 await session.commit()
             except IntegrityError as exc:
                 await session.rollback()
-                raise ValueError("job with this external_hash already exists") from exc
+                raise DuplicateJobError("job with this external_hash already exists") from exc
             await session.refresh(row)
             return _job_to_model(row)
 
@@ -456,11 +465,14 @@ class SessionScopedJobQueue:
         self,
         now: datetime,
         blocked_providers: Collection[AtsProvider] = (),
+        *,
+        include_paused_quota: bool = False,
     ) -> JobRecordModel | None:
         async with self._session_factory() as session:
             return await PostgresJobQueueStore(session).claim_next_job(
                 now,
                 blocked_providers,
+                include_paused_quota=include_paused_quota,
             )
 
     async def transition_job_status(
@@ -666,6 +678,10 @@ class SessionScopedApplicationLogStore:
                 offset=offset,
             )
 
+    async def count_applied_since(self, since: datetime) -> int:
+        async with self._session_factory() as session:
+            return await PostgresApplicationLogStore(session).count_applied_since(since)
+
 
 class SessionScopedQuotaStore:
     """Per-operation quota store; writes commit so the ledger survives restarts."""
@@ -746,12 +762,13 @@ class ResumeTailoringService:
         track: ResumeTrack,
         chunks: Sequence[ExperienceChunkModel],
         output_dir: Path,
+        jd_text: str,
     ) -> ResumeArtifact:
         plan = select_resume_plan(
             vault,
             chunks,
             DomainTag(track.value),
-            jd_text="",
+            jd_text=jd_text,
         )
         result = await self._compiler.compile_async(vault, plan, chunks)
         path = self._compiler.save_pdf(result, Path(output_dir))
@@ -808,13 +825,14 @@ class LedgerQuotaProbe:
 
     async def can_spend(self, *, is_critical: bool = False) -> bool:
         for provider in LlmProvider:
-            if await self._ledger.can_spend(
-                provider,
-                ModelTier.SMALL,
-                self._estimated_tokens,
-                is_critical=is_critical,
-            ):
-                return True
+            for model_tier in ModelTier:
+                if await self._ledger.can_spend(
+                    provider,
+                    model_tier,
+                    self._estimated_tokens,
+                    is_critical=is_critical,
+                ):
+                    return True
         return False
 
 
@@ -944,7 +962,7 @@ class PerRunAgentRunner:
             except BaseException:
                 await browser.close()
                 raise
-            self._record(result, thread_id, browser)
+            await self._record(result, thread_id, browser)
             return result
 
     async def resume(self, thread_id: str, value: Any) -> AgentRunResult:
@@ -964,14 +982,14 @@ class PerRunAgentRunner:
             except BaseException:
                 await browser.close()
                 raise
-            self._record(result, thread_id, browser)
+            await self._record(result, thread_id, browser)
             return result
 
     async def _build_agent(self, browser: BrowserSession) -> ApplicationAgent:
         runtime = await self._runtime_factory(browser)
         return ApplicationAgent(runtime, checkpointer=self._checkpointer)
 
-    def _record(
+    async def _record(
         self,
         result: AgentRunResult,
         thread_id: str,
@@ -981,7 +999,7 @@ class PerRunAgentRunner:
         self._last_interrupt = result.interrupt
         if result.interrupt is None:
             self._browsers.pop(thread_id, None)
-            asyncio.create_task(browser.close())  # noqa: RUF006 - fire-and-forget close
+            await browser.close()
         else:
             self._browsers[thread_id] = browser
 
@@ -1016,6 +1034,8 @@ class SseRunController:
         run_source: _AgentRunSource,
         job_loader: Callable[[UUID], Awaitable[JobRecordModel | None]],
         clock: Callable[[], datetime] = _utc_now,
+        quota_ledger: QuotaLedger | None = None,
+        on_quota_pause: Callable[[datetime], None] | None = None,
     ) -> None:
         self._service = service
         self._events = events
@@ -1024,6 +1044,8 @@ class SseRunController:
         self._run_source = run_source
         self._job_loader = job_loader
         self._clock = clock
+        self._quota_ledger = quota_ledger
+        self._on_quota_pause = on_quota_pause
         self._lock = asyncio.Lock()
 
     async def execute_job(
@@ -1081,7 +1103,23 @@ class SseRunController:
                     "job_id": str(job.id),
                     "company": job.company,
                     "reason": reason.value,
-                    "payload": _json_safe(self._run_source.last_interrupt or {}),
+                    "payload": _json_safe(
+                        self._run_source.last_interrupt
+                        or (
+                            {
+                                "reason": reason.value,
+                                "run_id": run_id,
+                                "job_id": str(job.id),
+                                "detail": (
+                                    "quota ceiling reached; the job will resume automatically "
+                                    "after the provider reset"
+                                ),
+                                "auto_resume": True,
+                            }
+                            if outcome.status is JobStatus.PAUSED_QUOTA
+                            else {}
+                        )
+                    ),
                 },
             )
         else:
@@ -1099,7 +1137,29 @@ class SseRunController:
                     "duration_ms": duration_ms,
                 },
             )
+        if outcome.status is JobStatus.PAUSED_QUOTA:
+            await self._schedule_quota_wakeup()
         await self._emit_quota()
+
+    async def _schedule_quota_wakeup(self) -> None:
+        if self._on_quota_pause is None:
+            return
+        reset_at: datetime | None = None
+        if self._quota_ledger is not None:
+            reset_at = await self._quota_ledger.earliest_reset_at(self._clock())
+        if reset_at is None:
+            try:
+                buckets = await self._quota_store.list_all()
+            except Exception as exc:
+                logger.warning(
+                    "quota_wakeup_lookup_failed",
+                    error_type=type(exc).__name__,
+                    error_code=ApplyErrorCode.NETWORK_TIMEOUT.value,
+                )
+                return
+            reset_at = min((bucket.resets_at for bucket in buckets), default=None)
+        if reset_at is not None:
+            self._on_quota_pause(reset_at)
 
     async def _emit_field_fills(self, run_id: str, state: RunState) -> None:
         entries = state.get("qa_transcript", [])
@@ -1290,6 +1350,17 @@ async def build_production_container(settings: Settings) -> AsyncIterator[ApiCon
             clock=clock,
         )
         artifact_dir = Path(settings.resume_output_dir)
+        screenshot_dir = Path(settings.screenshot_dir)
+
+        otp_provider: ImapOtpListener | None = None
+        if settings.otp_mode is OtpMode.LOCAL_IMAP:
+            try:
+                otp_provider = ImapOtpListener.from_settings(settings, clock=clock)
+            except OtpListenerError as exc:
+                logger.warning(
+                    "otp_listener_unavailable",
+                    error_code=exc.error_code.value,
+                )
 
         async def runtime_factory(browser: BrowserSession) -> AgentRuntime:
             vault = await vault_store.get_vault()
@@ -1308,6 +1379,8 @@ async def build_production_container(settings: Settings) -> AsyncIterator[ApiCon
                 browser=browser,
                 trace_sink=trace_sink,
                 artifact_dir=artifact_dir,
+                screenshot_dir=screenshot_dir,
+                otp_provider=otp_provider,
                 clock=clock,
             )
 
@@ -1327,6 +1400,7 @@ async def build_production_container(settings: Settings) -> AsyncIterator[ApiCon
                 clock=clock,
             )
             agent_session = AgentSession(run_mode=settings.default_run_mode)
+            manager = SchedulerManager()
             run_controller = SseRunController(
                 service=service,
                 events=events,
@@ -1335,9 +1409,15 @@ async def build_production_container(settings: Settings) -> AsyncIterator[ApiCon
                 run_source=runner,
                 job_loader=job_store.get_job,
                 clock=clock,
+                quota_ledger=quota_ledger,
+                on_quota_pause=manager.schedule_quota_wakeup,
             )
 
-            rate_guard = AtsRateLimitGuard(SessionScopedAtsRateLimitStore(session_factory))
+            rate_guard = AtsRateLimitGuard(
+                SessionScopedAtsRateLimitStore(session_factory),
+                min_cooldown_seconds=settings.ats_min_cooldown_seconds,
+                max_cooldown_seconds=settings.ats_max_cooldown_seconds,
+            )
 
             async def execute_claimed_job(job: JobRecordModel) -> JobExecutionOutcome:
                 return await run_controller.execute_job(
@@ -1345,15 +1425,30 @@ async def build_production_container(settings: Settings) -> AsyncIterator[ApiCon
                     run_mode=agent_session.run_mode,
                 )
 
+            async def admission(now: datetime) -> bool:
+                if agent_session.run_mode is not RunMode.AUTO_SUBMIT:
+                    return True
+                used = await application_logs.count_applied_since(utc_day_start(now))
+                return used < settings.max_daily_applications
+
             worker = ApplicationWorker(
                 job_queue,
                 rate_guard,
                 execute_claimed_job,
                 max_attempts=_WORKER_MAX_ATTEMPTS,
                 clock=clock,
+                admission=admission,
+                paused_quota_available=quota_probe.can_spend,
             )
-            manager = SchedulerManager()
-            manager.configure_jobs(worker, tick_interval_seconds=_WORKER_TICK_SECONDS)
+
+            async def on_quota_reset() -> None:
+                await worker.run_once()
+
+            manager.configure_jobs(
+                worker,
+                tick_interval_seconds=_WORKER_TICK_SECONDS,
+                on_quota_reset=on_quota_reset,
+            )
 
             discovery = PostgresDiscoveryService(
                 session_factory=session_factory,

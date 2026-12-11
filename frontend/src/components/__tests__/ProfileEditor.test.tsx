@@ -52,4 +52,45 @@ describe("ProfileEditor", () => {
     expect(payload.profile_json.is_current_student).toBe(false);
     expect(payload.profile_json.available_for_full_time_now).toBe(false);
   });
+
+  it("allows entering the legal degree title only while creating the vault", async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const emptyVault = {
+      ...vaultFixture,
+      full_name: "",
+      email: "",
+      phone: "",
+      location_city: "",
+      location_country: "",
+      updated_at: null,
+      active_chunk_count: 0,
+      profile_json: {
+        ...vaultFixture.profile_json,
+        degree_legal_title: "",
+        degree_level: "",
+        institution: "",
+        cgpa: 0,
+        expected_graduation_year: 0,
+      },
+    };
+    render(<ProfileEditor vault={emptyVault} onSave={onSave} creating />);
+
+    const degreeInput = screen.getByLabelText("Legal degree title");
+    expect(degreeInput).not.toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: /create knowledge vault/i })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Full name"), "New User");
+    await user.type(screen.getByLabelText("Email"), "new@example.test");
+    await user.type(degreeInput, "B.Tech in Artificial Intelligence and Data Science");
+    await user.click(screen.getByRole("button", { name: /create knowledge vault/i }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const payload = onSave.mock.calls[0]?.[0] as {
+      profile_json: typeof vaultFixture.profile_json;
+    };
+    expect(payload.profile_json.degree_legal_title).toBe(
+      "B.Tech in Artificial Intelligence and Data Science",
+    );
+  });
 });

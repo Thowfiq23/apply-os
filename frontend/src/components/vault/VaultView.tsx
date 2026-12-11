@@ -14,7 +14,8 @@ import { ChunksPanel, type ChunkFilters } from "@/components/vault/ChunksPanel";
 import { ProfileEditor } from "@/components/vault/ProfileEditor";
 import { QaMemoryPanel } from "@/components/vault/QaMemoryPanel";
 import { ResumePreviewPanel } from "@/components/vault/ResumePreviewPanel";
-import { api } from "@/lib/api";
+import { api, isApiClientError } from "@/lib/api";
+import { EMPTY_VAULT } from "@/lib/vaultDefaults";
 import type {
   ChunkCreateRequest,
   ChunkUpdateRequest,
@@ -30,6 +31,7 @@ const INITIAL_CHUNK_FILTERS: ChunkFilters = { category: "", track: "" };
 
 export function VaultView() {
   const [vault, setVault] = useState<VaultResponse | null>(null);
+  const [vaultMissing, setVaultMissing] = useState(false);
   const [chunks, setChunks] = useState<ExperienceChunk[]>([]);
   const [memories, setMemories] = useState<QaMemory[]>([]);
   const [chunkFilters, setChunkFilters] = useState<ChunkFilters>(INITIAL_CHUNK_FILTERS);
@@ -43,9 +45,16 @@ export function VaultView() {
     try {
       const result = await api.getVault();
       setVault(result);
+      setVaultMissing(false);
       setError(null);
     } catch (loadError) {
-      setError(loadError);
+      if (isApiClientError(loadError) && loadError.status === 404) {
+        setVault(null);
+        setVaultMissing(true);
+        setError(null);
+      } else {
+        setError(loadError);
+      }
     } finally {
       setLoading(false);
     }
@@ -88,7 +97,17 @@ export function VaultView() {
   async function handleSaveVault(payload: VaultUpdateRequest): Promise<void> {
     const updated = await api.updateVault(payload);
     setVault(updated);
+    setVaultMissing(false);
     setNotice("Knowledge vault saved.");
+  }
+
+  async function handleCreateVault(payload: VaultUpdateRequest): Promise<void> {
+    const created = await api.updateVault(payload);
+    setVault(created);
+    setVaultMissing(false);
+    setError(null);
+    setNotice("Knowledge vault created.");
+    await Promise.all([loadChunks(), loadMemories()]);
   }
 
   async function handleCreateChunk(payload: ChunkCreateRequest): Promise<void> {
@@ -188,11 +207,18 @@ export function VaultView() {
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           Loading vault…
         </div>
+      ) : vault === null && vaultMissing ? (
+        <Panel
+          title="Create your Knowledge Vault"
+          description="No vault exists yet. Enter your verified facts once; every resume and answer is built only from this record."
+        >
+          <ProfileEditor vault={EMPTY_VAULT} onSave={handleCreateVault} creating />
+        </Panel>
       ) : vault === null ? (
         <Panel title="Vault not configured">
           <EmptyState
-            title="No knowledge vault yet"
-            description="Seed the vault through the backend bootstrap command, then refresh this page."
+            title="Vault unavailable"
+            description="The vault could not be loaded. Check the backend connection and refresh this page."
           />
         </Panel>
       ) : (

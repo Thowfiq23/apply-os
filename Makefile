@@ -6,7 +6,7 @@ ifeq ($(OS),)
 endif
 
 setup-be:
-	cd backend && python -m venv .venv
+	python -m venv backend/.venv
 	$(PYTHON) -m pip install --upgrade pip
 	$(PYTHON) -m pip install -e "backend[dev]"
 	$(PYTHON) -m patchright install chromium
@@ -35,7 +35,7 @@ test:
 	$(PYTHON) -m pytest backend/tests/unit -v
 
 test-replay:
-	$(PYTHON) -m pytest backend/tests/replay -v
+	$(PYTHON) -m pytest backend/tests/unit/test_browser_replay.py -v
 
 test-all:
 	$(PYTHON) -m pytest backend/tests -v
@@ -43,10 +43,10 @@ test-all:
 verify: lint typecheck test
 
 migrate:
-	cd backend && ../$(PYTHON) -m alembic upgrade head
+	$(PYTHON) -m alembic -c backend/alembic.ini upgrade head
 
 dev-be:
-	$(PYTHON) -m uvicorn apply_os.api.main:app --app-dir backend/src --reload --host 127.0.0.1 --port 8000
+	$(PYTHON) -m uvicorn apply_os.api.main:app_factory --factory --app-dir backend/src --reload --host 127.0.0.1 --port 8000
 
 dev-fe:
 	cd frontend && npm run dev

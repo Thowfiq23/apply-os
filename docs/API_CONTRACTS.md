@@ -28,7 +28,7 @@ Every failed task or API error uses one of these exact codes:
 
 ### Knowledge Vault & Q&A Memory
 - `GET /vault` -> Returns `UserVaultResponse` (full validated `profile_json`, `preferences_json`, count of active `experience_chunks`).
-- `PUT /vault` -> Updates `user_vault` profile/preferences (strictly validated against Pydantic v2 contracts in `docs/SCHEMA.md`).
+- `PUT /vault` -> Upserts `user_vault`: patches profile/preferences when a row exists, or creates the initial row from safe empty defaults when the vault is empty (strictly validated against Pydantic v2 contracts in `docs/SCHEMA.md`).
 - `GET /vault/chunks` -> Lists all `experience_chunks` (filterable by `category` and `track_tag`).
 - `POST /vault/chunks` -> Creates chunk, computes 384-dim `fastembed` vector synchronously, persists.
 - `PATCH /vault/chunks/{id}` -> Updates chunk and recomputes embedding.

@@ -55,6 +55,8 @@ def _make_worker(
     *,
     clock: FakeClock | None = None,
     max_attempts: int = 3,
+    admission: Any = None,
+    paused_quota_available: Any = None,
 ) -> ApplicationWorker:
     return ApplicationWorker(
         job_store=store,
@@ -62,6 +64,8 @@ def _make_worker(
         executor=executor,
         max_attempts=max_attempts,
         clock=clock or FakeClock(_NOW),
+        admission=admission,
+        paused_quota_available=paused_quota_available,
     )
 
 
@@ -79,6 +83,66 @@ async def test_idle_queue_returns_empty_tick_result() -> None:
     assert result.final_status is None
     assert result.error_code is None
     assert result.duration_ms >= 0
+
+
+@pytest.mark.unit
+async def test_admission_guard_skips_claims_when_the_daily_cap_is_reached() -> None:
+    job = make_job_record()
+    store = InMemoryJobQueueStore([job])
+    guard = AtsRateLimitGuard(InMemoryAtsRateLimitStore(), rng=None)
+
+    async def deny(_: datetime) -> bool:
+        return False
+
+    worker = _make_worker(store, guard, _never_called, admission=deny)
+
+    result = await worker.run_once()
+
+    assert result.claimed_job_id is None
+    stored = await store.get_job(job.id)
+    assert stored is not None
+    assert stored.status is JobStatus.QUEUED
+    assert stored.attempt_count == 0
+
+
+@pytest.mark.unit
+async def test_paused_quota_jobs_are_claimed_only_when_quota_is_available() -> None:
+    job = make_job_record(status=JobStatus.PAUSED_QUOTA)
+    store = InMemoryJobQueueStore([job])
+    guard = AtsRateLimitGuard(InMemoryAtsRateLimitStore(), rng=None)
+
+    async def unavailable() -> bool:
+        return False
+
+    blocked = _make_worker(
+        store,
+        guard,
+        _never_called,
+        paused_quota_available=unavailable,
+    )
+
+    assert (await blocked.run_once()).claimed_job_id is None
+
+    async def available() -> bool:
+        return True
+
+    async def executor(claimed: JobRecordModel) -> JobExecutionOutcome:
+        assert claimed.id == job.id
+        return JobExecutionOutcome(status=JobStatus.SUBMITTED)
+
+    worker = _make_worker(
+        store,
+        guard,
+        executor,
+        paused_quota_available=available,
+    )
+
+    result = await worker.run_once()
+
+    assert result.claimed_job_id == job.id
+    stored = await store.get_job(job.id)
+    assert stored is not None
+    assert stored.status is JobStatus.APPLIED
 
 
 @pytest.mark.unit

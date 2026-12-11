@@ -8,12 +8,13 @@ share the same strict :class:`ApplicationRunRecord` contract.
 from __future__ import annotations
 
 import re
+from datetime import UTC
 from enum import StrEnum
 from typing import TYPE_CHECKING, Annotated, Any, Protocol
 from uuid import UUID, uuid4
 
 from pydantic import BeforeValidator, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from apply_os.db.models import ApplicationLog
@@ -29,6 +30,8 @@ from apply_os.domain.models import (
 )
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
 __all__ = [
@@ -39,6 +42,7 @@ __all__ = [
     "ApplicationRunRecord",
     "InMemoryApplicationLogStore",
     "PostgresApplicationLogStore",
+    "utc_day_start",
 ]
 
 _HASH_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -129,6 +133,8 @@ class ApplicationLogStore(Protocol):
         offset: int = 0,
     ) -> list[ApplicationRunRecord]: ...
 
+    async def count_applied_since(self, since: datetime) -> int: ...
+
 
 class InMemoryApplicationLogStore:
     """Deterministic offline double preserving the repository ordering rules."""
@@ -152,6 +158,14 @@ class InMemoryApplicationLogStore:
         rows = [record for record in self._records.values() if record.job_id == job_id]
         rows.sort(key=lambda record: (record.applied_at, str(record.id)), reverse=True)
         return [record.model_copy(deep=True) for record in rows[offset : offset + limit]]
+
+    async def count_applied_since(self, since: datetime) -> int:
+        return sum(
+            1
+            for record in self._records.values()
+            if record.outcome is ApplicationOutcome.APPLIED
+            and _as_utc(record.applied_at) >= _as_utc(since)
+        )
 
 
 class PostgresApplicationLogStore:
@@ -211,6 +225,17 @@ class PostgresApplicationLogStore:
             raise ApplicationLogStoreError("application_logs query failed") from exc
         return [_row_to_record(row) for row in result.scalars().all()]
 
+    async def count_applied_since(self, since: datetime) -> int:
+        statement = select(func.count(ApplicationLog.id)).where(
+            ApplicationLog.outcome == ApplicationOutcome.APPLIED.value,
+            ApplicationLog.applied_at >= since,
+        )
+        try:
+            result = await self._session.execute(statement)
+        except SQLAlchemyError as exc:
+            raise ApplicationLogStoreError("application_logs count query failed") from exc
+        return int(result.scalar_one())
+
 
 def _row_to_record(row: ApplicationLog) -> ApplicationRunRecord:
     critic_raw: dict[str, Any] = row.critic_report or {}
@@ -232,6 +257,15 @@ def _row_to_record(row: ApplicationLog) -> ApplicationRunRecord:
         trace_file_path=row.trace_file_path,
         applied_at=row.applied_at,
     )
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def utc_day_start(moment: datetime) -> datetime:
+    """Return the inclusive UTC midnight boundary for ``moment``."""
+    return _as_utc(moment).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def _validate_pagination(limit: int, offset: int) -> None:

@@ -81,6 +81,53 @@ async def test_put_vault_patches_only_provided_fields() -> None:
     assert body["updated_at"] is not None
 
 
+async def test_put_vault_creates_initial_row_with_safe_defaults_when_empty() -> None:
+    harness = await build_api_harness(seed_vault=False)
+    async with api_client(harness) as client:
+        created = await client.put("/api/v1/vault", json={})
+        fetched = await client.get("/api/v1/vault")
+
+    assert created.status_code == 200
+    body = created.json()
+    assert body["full_name"] == ""
+    assert body["email"] == ""
+    assert body["profile_json"]["degree_legal_title"] == ""
+    assert body["profile_json"]["track_coursework"] == {track.value: [] for track in ResumeTrack}
+    assert body["preferences_json"]["target_domains"] == []
+    assert body["base_typst_template"] == "= Resume"
+    assert body["active_chunk_count"] == 0
+    assert fetched.status_code == 200
+    assert fetched.json()["id"] == body["id"]
+    assert await harness.vault.get_vault() is not None
+
+
+async def test_put_vault_creates_initial_row_with_submitted_profile() -> None:
+    harness = await build_api_harness(seed_vault=False)
+    profile = make_profile(degree_legal_title="B.Tech in Computer Science and Engineering")
+    async with api_client(harness) as client:
+        created = await client.put(
+            "/api/v1/vault",
+            json={
+                "full_name": "Grace Hopper",
+                "email": "grace@example.com",
+                "location_city": "Arlington",
+                "location_country": "United States",
+                "profile_json": profile.model_dump(mode="json"),
+            },
+        )
+        patched = await client.put("/api/v1/vault", json={"phone": "+1 555 0100"})
+
+    assert created.status_code == 200
+    body = created.json()
+    assert body["full_name"] == "Grace Hopper"
+    assert body["profile_json"]["degree_legal_title"] == (
+        "B.Tech in Computer Science and Engineering"
+    )
+    assert patched.status_code == 200
+    assert patched.json()["id"] == body["id"]
+    assert patched.json()["phone"] == "+1 555 0100"
+
+
 async def test_put_vault_rejects_unknown_top_level_field() -> None:
     harness = await build_api_harness()
     async with api_client(harness) as client:

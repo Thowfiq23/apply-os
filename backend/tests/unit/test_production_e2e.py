@@ -38,6 +38,7 @@ from apply_os.api.memory import (
 )
 from apply_os.api.production import (
     DirectoryTraceSink,
+    LedgerQuotaProbe,
     PerRunAgentRunner,
     SseRunController,
     SseTraceSink,
@@ -157,6 +158,7 @@ class _FixtureResumeService:
         track: ResumeTrack,
         chunks: Sequence[ExperienceChunkModel],
         output_dir: Path,
+        jd_text: str = "",
     ) -> ResumeArtifact:
         digest = hashlib.sha256(f"{track.value}:{vault.full_name}".encode()).hexdigest()
         path = Path(output_dir) / f"{digest[:16]}_{track.value}.pdf"
@@ -291,6 +293,13 @@ async def test_fastapi_to_graph_hitl_resume_sse_and_audit_artifacts(
             )
         )
         artifact_dir = tmp_path / "run_artifacts"
+        fixture_html = (fixtures_dir / "greenhouse_standard.html").read_text(encoding="utf-8")
+        sessions: list[FixtureBrowserSession] = []
+
+        def _session_factory() -> FixtureBrowserSession:
+            session = FixtureBrowserSession(fixture_html, url=apply_url)
+            sessions.append(session)
+            return session
 
         async def runtime_factory(browser: BrowserSession) -> AgentRuntime:
             vault = await vault_store.get_vault()
@@ -309,14 +318,8 @@ async def test_fastapi_to_graph_hitl_resume_sse_and_audit_artifacts(
             )
 
         router = BrowserLadderRouter(
-            tier1_factory=lambda: FixtureBrowserSession(
-                (fixtures_dir / "greenhouse_standard.html").read_text(encoding="utf-8"),
-                url=apply_url,
-            ),
-            tier2_factory=lambda: FixtureBrowserSession(
-                (fixtures_dir / "greenhouse_standard.html").read_text(encoding="utf-8"),
-                url=apply_url,
-            ),
+            tier1_factory=_session_factory,
+            tier2_factory=_session_factory,
         )
         runner = PerRunAgentRunner(
             runtime_factory=runtime_factory,
@@ -398,6 +401,8 @@ async def test_fastapi_to_graph_hitl_resume_sse_and_audit_artifacts(
                 completed = resumed.json()
                 assert completed["status"] == JobStatus.APPLIED.value
                 assert completed["resume_variant_hash"]
+                assert sessions
+                assert all(session.closed for session in sessions)
 
             completion_events = _drain(queue)
         finally:
@@ -496,3 +501,27 @@ async def test_fastapi_to_graph_hitl_resume_sse_and_audit_artifacts(
     assert _EMAIL not in trace_text
     assert _PHONE not in trace_text
     assert _FULL_NAME not in trace_text
+
+
+@pytest.mark.unit
+async def test_quota_probe_checks_every_model_tier_before_pausing() -> None:
+    calls: list[tuple[LlmProvider, ModelTier]] = []
+
+    class _LargeTierOnlyLedger:
+        async def can_spend(
+            self,
+            provider: LlmProvider,
+            model_tier: ModelTier,
+            estimated_tokens: int,
+            *,
+            is_critical: bool = False,
+        ) -> bool:
+            del estimated_tokens, is_critical
+            calls.append((provider, model_tier))
+            return model_tier is ModelTier.LARGE
+
+    probe = LedgerQuotaProbe(cast("Any", _LargeTierOnlyLedger()))
+
+    assert await probe.can_spend() is True
+    assert calls[0][1] is ModelTier.SMALL
+    assert any(tier is ModelTier.LARGE for _, tier in calls)

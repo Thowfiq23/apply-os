@@ -34,6 +34,7 @@ __all__ = [
     "AgentRuntime",
     "CreativeAnswer",
     "JsonlTraceSink",
+    "OtpCodeProvider",
     "QAMemoryCache",
     "QAMemoryMatch",
     "QuotaProbe",
@@ -99,6 +100,7 @@ class ResumeService(Protocol):
         track: ResumeTrack,
         chunks: Sequence[ExperienceChunkModel],
         output_dir: Path,
+        jd_text: str,
     ) -> ResumeArtifact: ...
 
 
@@ -118,6 +120,12 @@ class QuotaProbe(Protocol):
     """Cheap quota check performed before any LLM call."""
 
     async def can_spend(self, *, is_critical: bool = False) -> bool: ...
+
+
+class OtpCodeProvider(Protocol):
+    """Read-only OTP acquisition boundary (local IMAP or a test double)."""
+
+    async def fetch_otp(self) -> str | None: ...
 
 
 class TraceSink(Protocol):
@@ -164,4 +172,6 @@ class AgentRuntime:
     browser: BrowserSession
     trace_sink: TraceSink
     artifact_dir: Path
+    screenshot_dir: Path | None = None
+    otp_provider: OtpCodeProvider | None = None
     clock: Callable[[], datetime] = _utc_now

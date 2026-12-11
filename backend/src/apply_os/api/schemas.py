@@ -176,6 +176,7 @@ class ManualJobCreateRequest(StrictModel):
     apply_url: str = Field(min_length=1)
     company: str = Field(min_length=1)
     title: str = Field(min_length=1)
+    jd_text: str = ""
     domain_tag: DomainTagValue | None = None
     apply_deadline: DatetimeValue | None = None
     is_starred: bool = False
@@ -274,6 +275,7 @@ class HitlEditedAnswer(StrictModel):
     """One operator-edited free-text answer, optionally cached in Q&A memory."""
 
     field_id: str = Field(min_length=1)
+    field_label: str | None = None
     answer: str = Field(min_length=1)
     save_to_qa_memory: bool = False
     track_scope: TrackScopeValue | None = None

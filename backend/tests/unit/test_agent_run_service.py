@@ -216,6 +216,33 @@ async def test_captcha_and_quota_pauses_map_to_typed_errors() -> None:
     assert (await quota_jobs.get_job(quota_job.id)).status is JobStatus.NEEDS_MANUAL_FINISH
 
 
+async def test_quota_pause_parks_the_job_without_an_application_log() -> None:
+    job = _job()
+    runner = _FakeRunner(start=AgentRunResult(state=_state(job, quota_paused=True)))
+    service, jobs, artifacts, logs = _service(runner, job)
+
+    outcome = await service.execute_job(job)
+
+    assert outcome.status is JobStatus.PAUSED_QUOTA
+    assert outcome.error_code is ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED
+    stored = await jobs.get_job(job.id)
+    assert stored is not None
+    assert stored.status is JobStatus.PAUSED_QUOTA
+    assert stored.last_error_code is ApplyErrorCode.QUOTA_ALL_PROVIDERS_EXHAUSTED
+    assert artifacts.uploads == []
+    assert await logs.list_runs(job.id) == []
+
+
+async def test_jd_text_is_propagated_into_the_agent_state() -> None:
+    job = _job()
+    runner = _FakeRunner(start=AgentRunResult(state=_state(job)))
+    service, _, _, _ = _service(runner, job)
+
+    await service.execute_job(job)
+
+    assert runner.start_calls[0]["jd_text"] == job.jd_text
+
+
 async def test_dry_run_completion_archives_artifacts_and_writes_audit(
     tmp_path: Path,
 ) -> None:

@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ApiError",
     "ApiErrorResponse",
+    "DuplicateJobError",
     "ErrorIssue",
     "api_error_handler",
     "http_exception_handler",
@@ -51,6 +52,10 @@ class ApiErrorResponse(StrictModel):
     error_code: ApplyErrorCodeValue
     detail: str
     issues: list[ErrorIssue] = Field(default_factory=list)
+
+
+class DuplicateJobError(RuntimeError):
+    """Raised when a job insert conflicts with an existing external hash."""
 
 
 class ApiError(Exception):

@@ -152,6 +152,38 @@ async def test_configured_window_can_never_exceed_180_seconds() -> None:
     assert mailbox.since == NOW - timedelta(seconds=180)
 
 
+async def test_fetch_otp_returns_a_plain_code_without_logging_it() -> None:
+    mailbox = _FakeMailbox(
+        [
+            RawEmail(
+                uid="1",
+                raw=_raw_email(body="Your verification code: 607214"),
+            )
+        ]
+    )
+    listener = ImapOtpListener(
+        mailbox_factory=lambda: mailbox,
+        max_age_seconds=180,
+        clock=lambda: NOW,
+    )
+
+    with capture_logs() as captured:
+        code = await listener.fetch_otp()
+
+    assert code == "607214"
+    assert "607214" not in json.dumps(captured, default=str)
+
+
+async def test_fetch_otp_returns_none_when_no_fresh_message_exists() -> None:
+    listener = ImapOtpListener(
+        mailbox_factory=lambda: _FakeMailbox([]),
+        max_age_seconds=180,
+        clock=lambda: NOW,
+    )
+
+    assert await listener.fetch_otp() is None
+
+
 async def test_mailbox_failure_maps_to_typed_error() -> None:
     listener = ImapOtpListener(
         mailbox_factory=lambda: _BrokenMailbox(),

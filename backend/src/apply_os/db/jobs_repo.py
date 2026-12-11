@@ -54,6 +54,8 @@ class JobQueueStore(Protocol):
         self,
         now: datetime,
         blocked_providers: Collection[AtsProvider] = (),
+        *,
+        include_paused_quota: bool = False,
     ) -> JobRecordModel | None:
         """Atomically claim one eligible job and mark it running."""
         ...
@@ -100,13 +102,16 @@ def _as_utc(value: datetime) -> datetime:
 def build_claim_next_job_statement(
     now: datetime,
     blocked_providers: Collection[AtsProvider] = (),
+    *,
+    include_paused_quota: bool = False,
 ) -> Select[JobCatalog]:
     """Build the canonical priority pull query for Postgres.
 
     Critical-lane rows (starred or due within 24 hours) sort ahead of all other
     eligible rows; within a lane the highest priority and oldest job wins. The
     row lock uses ``SKIP LOCKED`` so concurrent workers never wait on each
-    other and never claim the same row.
+    other and never claim the same row. ``PAUSED_QUOTA`` rows rejoin the queue
+    only when the caller confirms quota is available again.
     """
     critical_horizon = now + _CRITICAL_HORIZON
     critical_lane = or_(
@@ -117,8 +122,12 @@ def build_claim_next_job_statement(
         ),
     )
 
+    eligible_statuses = [JobStatus.QUEUED.value]
+    if include_paused_quota:
+        eligible_statuses.append(JobStatus.PAUSED_QUOTA.value)
+
     conditions: list[ColumnElement[bool]] = [
-        JobCatalog.status == JobStatus.QUEUED.value,
+        JobCatalog.status.in_(eligible_statuses),
         JobCatalog.hard_filter_passed.is_(True),
         or_(
             JobCatalog.apply_deadline.is_(None),
@@ -206,12 +215,17 @@ class InMemoryJobQueueStore:
         self,
         now: datetime,
         blocked_providers: Collection[AtsProvider] = (),
+        *,
+        include_paused_quota: bool = False,
     ) -> JobRecordModel | None:
         blocked = set(blocked_providers)
+        eligible_statuses = {JobStatus.QUEUED}
+        if include_paused_quota:
+            eligible_statuses.add(JobStatus.PAUSED_QUOTA)
         eligible = [
             job
             for job in self._jobs.values()
-            if job.status is JobStatus.QUEUED
+            if job.status in eligible_statuses
             and job.hard_filter_passed
             and job.ats_provider not in blocked
             and (job.apply_deadline is None or _as_utc(job.apply_deadline) > _as_utc(now))
@@ -315,8 +329,14 @@ class PostgresJobQueueStore:
         self,
         now: datetime,
         blocked_providers: Collection[AtsProvider] = (),
+        *,
+        include_paused_quota: bool = False,
     ) -> Select[JobCatalog]:
-        return build_claim_next_job_statement(now, blocked_providers)
+        return build_claim_next_job_statement(
+            now,
+            blocked_providers,
+            include_paused_quota=include_paused_quota,
+        )
 
     async def expire_stale_jobs(self, now: datetime) -> int:
         statement = (
@@ -338,10 +358,16 @@ class PostgresJobQueueStore:
         self,
         now: datetime,
         blocked_providers: Collection[AtsProvider] = (),
+        *,
+        include_paused_quota: bool = False,
     ) -> JobRecordModel | None:
         async with self._session.begin():
             result = await self._session.execute(
-                self.build_claim_next_job_statement(now, blocked_providers)
+                self.build_claim_next_job_statement(
+                    now,
+                    blocked_providers,
+                    include_paused_quota=include_paused_quota,
+                )
             )
             row = result.scalar_one_or_none()
             if row is None:
